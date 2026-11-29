@@ -51,13 +51,13 @@ def test_external_mask_provider_path():
 def test_rotated_panel_end_to_end():
     # Review Focus #1：同中心不同法向 -> 阵元位置与端到端信道都不同
     tx = np.array([[0.0, 0, 0]]); rx = np.array([[1.0, 0, 0]])
-    p_axis = PanelSpec(center=[0.5, 1, 0], normal=[0, 1, 0], layout=(2, 1, 1.0))
-    p_rot = PanelSpec(center=[0.5, 1, 0], normal=[1, 0, 0], layout=(2, 1, 1.0))
+    p_axis = PanelSpec(center=[0.5, 1, 0], normal=[0, 1, 0], layout=(2, 2, 1.0))
+    p_rot = PanelSpec(center=[0.5, 1, 0], normal=[1, 0, 0], layout=(2, 2, 1.0))
     be = FreeSpaceBackend()
     h1 = be.per_element_channels(tx, rx, p_axis, 0.01).h_tx
     h2 = be.per_element_channels(tx, rx, p_rot, 0.01).h_tx
     assert not np.allclose(h1, h2)
-    # 对照：阵元位置集合本身不同
+    # 对照：阵元位置集合本身不同（y 坐标分布不同）
     assert not np.allclose(np.sort(p_axis.element_positions[:, 1]),
                            np.sort(p_rot.element_positions[:, 1]))
 

@@ -208,8 +208,79 @@ for t, rx in enumerate(frames):
 自定义后端、遮挡 provider、阵元方向图、连续时间相位源，四个接缝各带最小示例
 与测试，见 [extending.md](extending.md)。
 
+### 任务 7：把 RIS 信道与非 RIS 路径合并到一个物理口径
+
+模块内核 `free_space_channel` 的幅度律是 `1/d`；sionna 的 LOS 幅度是 Friis
+形式 `λ/(4πd)`（iso 方向图、单位增益）。两者**每跳**差一个正实标定常数
+`K = λ/(4π)`，合并时按各自的跳数分别标定：
+
+- LOS 是一跳：`non_ris_paths` 返回的 `a` 除以 `K` 就回到模块口径，与
+  `free_space_channel(tx, rx, λ)` 相等（幅度 `1/d`、相位 `e^{+jkd}`）；
+- RIS 是两跳：`apply` 输出的 `H` 保持模块口径；要折算到 Friis 口径就乘 `K²`
+  （λ=0.01 m 时 `K≈7.96e-4`，每跳约 62 dB，两跳约 124 dB）。
+
+```python
+C = 299_792_458.0
+lam = 0.01                                # 场景频率严格取 c/λ，标定常数才对得上
+scene = sionna.rt.Scene()                 # 场景只供非 RIS 分量；RIS 腿由模块自己算
+scene.frequency = C / lam
+scene.tx_array = sionna.rt.PlanarArray(num_rows=1, num_cols=1,
+                                       pattern="iso", polarization="V")
+scene.rx_array = sionna.rt.PlanarArray(num_rows=1, num_cols=1,
+                                       pattern="iso", polarization="V")
+scene.add(Transmitter("tx", position=[-3.5, 4.0, 0.0], power_dbm=0))
+scene.add(Receiver("rx", position=[2.0, 1.25, 0.0]))
+be = SionnaRTBackend(scene=scene)
+
+K = lam / (4.0 * np.pi)                   # 每跳标定常数（正实数）
+comp = be.non_ris_paths("tx", "rx", convention="module")
+a_los = comp["a"][0, 0, int(np.argmin(comp["tau"]))]   # LOS 分量：一跳
+ch = be.per_element_channels(tx1, rx_front, panel, lam)   # RIS：两跳，模块口径
+H = ch.apply(PhaseSchedule(np.zeros((1, panel.num_elements))))[0, 0, 0]
+print(f"|a| = {abs(a_los):.3e} -> |a|/K = {abs(a_los / K):.6f}")
+print(f"|H_ris| = {abs(H):.6f} -> |H_total| = {abs(H + a_los / K):.6f}")
+print(f"Friis 口径：|LOS| = {abs(a_los):.3e}，|RIS| = {abs(K ** 2 * H):.3e}")
+# |a| = 1.294e-04 -> |a|/K = 0.162623
+# |H_ris| = 0.312867 -> |H_total| = 0.212154
+# Friis 口径：|LOS| = 1.294e-04，|RIS| = 1.981e-07
+```
+
+合并是复数相加：上例里 LOS 与 RIS 项相位相差约 141°，`|H_total|` 比
+`|H_ris|` 还小——相消是真实的物理效应，把该拿的拿回来正是相位优化（任务 3）
+要解决的问题。Friis 口径下 LOS 比 RIS 两跳高约 650 倍；模块口径下两者同量级，
+因为 `1/d` 律把两跳的衰减算进了乘积。
+
+阵元方向图走在同一条标定链上。把阵元建模为有方向图的再辐射体，通过
+`PanelSpec(element_factor=...)` 接入，每条腿乘一次方向图因子；带方向图的
+两跳（Friis 口径）= `K²·Σ_n f(tx→n)·Φ_n·f(n→rx)·h_tx[n]·h_rx[n]`：
+
+```python
+PANEL_NORMAL = np.array([0.0, 1.0, 0.0])
+
+def double_sided_cosine(k_in, k_out):
+    """双面余弦方向图：阵元前后都再辐射，偏离法向按 |cos| 衰减。"""
+    return np.abs(np.sum(k_in * PANEL_NORMAL, axis=-1))
+
+panel_pat = PanelSpec(center=[1.0, 2.0, 1.5], normal=[0, 1, 0],
+                      layout=(4, 4, 0.1), element_factor=double_sided_cosine)
+h_tx_iso = be.tx_to_elements(tx1, panel, lam)          # 各向同性
+h_tx_pat = be.tx_to_elements(tx1, panel_pat, lam)      # 已含方向图
+print(f"|h_tx| 各向同性 {np.abs(h_tx_iso).sum():.6f} -> "
+      f"双面余弦 {np.abs(h_tx_pat).sum():.6f}")
+print(f"Friis 口径每腿 = K × 模块腿：{K * np.abs(h_tx_pat).sum():.3e}")
+# |h_tx| 各向同性 3.108516 -> 双面余弦 1.208342
+# Friis 口径每腿 = K × 模块腿：9.616e-04
+```
+
+端点在法向两侧时，extending.md 第 3 节的单面余弦（背面入射裁零）会把一条腿
+清零；双面余弦对两侧入射都按 `|cos|` 衰减。方向图的具体形状（旁瓣、单元间
+耦合）由应用层自己的回调决定，模块只提供接入点。
+
 ## 注意事项
 
+- **非 RIS 多径要显式加采样**：`non_ris_paths` 默认 `samples_per_src=1`，
+  每个源方向只采一条，LOS 必然被追踪到，镜面反射与多径却通常会漏；要统计
+  这些分量需 `samples_per_src >= 1e5`（参数直接透传 sionna PathSolver）。
 - 复数约定 `e^{+jkd}` 由黄金基准钉死，应用层不要翻相位符号；sionna 的值先过
   `non_ris_paths(convention="module")` 边界转换再与模块输出相加。
 - `cir()` 的抽头不含相位调度，施加相位后的 CIR 由用户乘 `Φ[t, n]`。
@@ -226,11 +297,15 @@ for t, rx in enumerate(frames):
 
 公开导出：`from sionna_ris import PanelSpec, PhaseSchedule, RISChannel,
 free_space_channel, FreeSpaceBackend, SionnaRTBackend, Sphere, Mesh,
-ExternalMaskProvider, mask_from_spheres, add_ris_panel, build_scene`
+ExternalMaskProvider, mask_from_spheres, add_ris_panel, add_sphere_occluder,
+build_scene`
 
 | 入口 | 签名要点 | 返回 |
 |---|---|---|
 | `PanelSpec(center, normal, layout= 或 positions=, element_factor=None)` | 排布 `(nx, ny, spacing)` 或显式 `[N, 3]` | 面板几何 |
+| `PanelSpec.element_positions` | 属性，阵元坐标 | `[N, 3]` |
+| `PanelSpec.num_elements` | 属性，阵元数 | `int`（N） |
+| `PanelSpec.in_plane_axes` | 属性，面内轴对 | 两个 `[3]`（nx / ny 方向） |
 | `PhaseSchedule(phases)` | `[T, N]` 弧度或复数 | 相位配置序列 |
 | `free_space_channel(from_pts, to_pts, wavelength, amplitude=1.0, exponent=1.0)` | `e^{+jkd}` 幅度律 | `[A, B]` |
 | `Backend.tx_to_elements(tx_points, panel, wavelength, ..., occluders=None)` | 幅度律参数可调 | `[A, N]` |
@@ -240,6 +315,7 @@ ExternalMaskProvider, mask_from_spheres, add_ris_panel, build_scene`
 | `RISChannel.cir()` | 需构造时带三个点集 | `(delays, amps)` 各 `[A, B, N]` |
 | `Sphere(center, radius)` / `Mesh(source)` / `ExternalMaskProvider({"tx", "rx"})` | 遮挡体三形态 | 遮挡输入 |
 | `add_ris_panel(scene, panel, name="ris", thickness=0.01)` | 面板作遮挡体入场景 | `SceneObject` |
+| `add_sphere_occluder(scene, sphere, name="sphere")` | 球遮挡体入场景 | `SceneObject` |
 | `build_scene(panels, frequency)` | 建场景 + 设频率 + 加面板 | sionna-rt `Scene` |
 | `SionnaRTBackend(scene).non_ris_paths(tx_name, rx_name, convention="module")` | 非 RIS 分量 | `{"a", "tau", "doppler"}` |
 
@@ -254,6 +330,6 @@ ExternalMaskProvider, mask_from_spheres, add_ris_panel, build_scene`
 黄金基准：`tests/golden/`（夹具 + `PROVENANCE.md` 的 sha256）。本地验证：
 
 ```bash
-pytest tests/ -v                  # 77 个测试
+pytest tests/ -v                  # 86 个测试
 pylint --rcfile=pylintrc src/     # 10.00/10
 ```

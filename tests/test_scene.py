@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the sionna-rt scene helpers.
 
-``add_ris_panel`` wraps a panel as an oriented occluder box and
-``build_scene`` wraps a whole scene; both need mitsuba (shape
+``add_ris_panel`` wraps a panel as an oriented occluder box,
+``add_sphere_occluder`` wraps a sphere as a tessellated occluder mesh,
+and ``build_scene`` wraps a whole scene; all need mitsuba (shape
 construction, ``ray_test``) and sionna-rt (``Scene``, ``SceneObject``).
 On runners without a working drjit backend the file skips, with the same
 gate as ``test_sionna_backend.py``.
@@ -14,8 +15,9 @@ import pytest
 
 mi = pytest.importorskip("mitsuba")
 
+from sionna_ris.occlusion import Sphere
 from sionna_ris.panel import PanelSpec
-from sionna_ris.scene import add_ris_panel, build_scene
+from sionna_ris.scene import add_ris_panel, add_sphere_occluder, build_scene
 
 try:  # CUDA when available (sionna-rt needs it); scalar otherwise.
     # A CUDA-enabled mitsuba build raises RuntimeError when no GPU is
@@ -69,6 +71,11 @@ def _panel():
     """A 4x4 panel centered on the origin, normal +z."""
     return PanelSpec(center=[0.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0],
                      layout=(4, 4, 0.1))
+
+
+def _sphere():
+    """A spherical occluder centered at [1, 2, 3] with radius 0.5."""
+    return Sphere(center=[1.0, 2.0, 3.0], radius=0.5)
 
 
 def _new_scene():
@@ -174,3 +181,38 @@ def test_add_ris_panel_rejects_non_positive_thickness():
     scene = _new_scene()
     with pytest.raises(ValueError):
         add_ris_panel(scene, _panel(), thickness=0.0)
+
+
+def test_add_sphere_occluder_registers_object():
+    # 注册后 scene.objects[name] 可索引、名字正确，bbox 即 center±radius
+    _require_scene()
+    scene = _new_scene()
+    obj = add_sphere_occluder(scene, _sphere())
+    assert obj is scene.objects["sphere"]
+    assert obj.name == "sphere"
+    bbox_min = np.asarray(obj.mi_mesh.bbox().min)
+    bbox_max = np.asarray(obj.mi_mesh.bbox().max)
+    assert np.allclose(bbox_min, [0.5, 1.5, 2.5], atol=1e-6)
+    assert np.allclose(bbox_max, [1.5, 2.5, 3.5], atol=1e-6)
+
+
+def test_add_sphere_occluder_blocks_center_rays():
+    # 穿球心的射线被挡，偏离球心超过半径的射线不被挡（ray_test 几何语义）
+    _require_scene()
+    scene = _new_scene()
+    add_sphere_occluder(scene, _sphere())
+    c = np.array([1.0, 2.0, 3.0])
+    assert _ray_blocked(scene, c - [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 2.0)
+    assert not _ray_blocked(scene, c + [-1.0, 0.75, 0.0], [1.0, 0.0, 0.0],
+                            2.0)
+    assert _ray_blocked(scene, c - [0.4, 0.4, 0.4], [1.0, 1.0, 1.0], 1.4)
+    assert not _ray_blocked(scene, c + [-1.0, -1.0, 0.75], [1.0, 1.0, 0.0],
+                            3.0)
+
+
+def test_add_sphere_occluder_rejects_duplicate_name():
+    _require_scene()
+    scene = _new_scene()
+    add_sphere_occluder(scene, _sphere())
+    with pytest.raises(ValueError):
+        add_sphere_occluder(scene, _sphere())

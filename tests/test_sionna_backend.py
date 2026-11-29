@@ -140,6 +140,13 @@ def test_non_ris_paths_extracted():
     assert comp["a"].size >= 1
     # LOS 时延 = 5 m / c
     assert np.isclose(comp["tau"].min(), 5.0 / 299_792_458.0, rtol=1e-3)
+    # 形状契约（P3.1 防文档回归）：a 为 [rx_ant, tx_ant, paths]，
+    # tau/doppler 为 1-D [paths]；Returns 段曾把三者都写成 [rx_ant,
+    # tx_ant, paths]
+    assert comp["a"].ndim == 3
+    assert comp["tau"].ndim == 1
+    assert comp["doppler"].ndim == 1
+    assert comp["a"].shape == (1, 1, comp["tau"].shape[0])
 
 
 def test_non_ris_paths_module_convention():
@@ -163,7 +170,15 @@ def test_non_ris_paths_module_convention():
     be = SionnaRTBackend(scene=scene)
     comp_sionna = be.non_ris_paths("tx", "rx")
     a_raw = comp_sionna["a"][0, 0, 0]
-    a_module = be.non_ris_paths("tx", "rx", convention="module")["a"][0, 0, 0]
+    comp_module = be.non_ris_paths("tx", "rx", convention="module")
+    a_module = comp_module["a"][0, 0, 0]
+    # 形状契约（P3.1 防文档回归）：a 为 [rx_ant, tx_ant, paths]，
+    # tau/doppler 为 1-D [paths]；两种约定形状一致
+    for comp in (comp_sionna, comp_module):
+        assert comp["a"].ndim == 3
+        assert comp["tau"].ndim == 1
+        assert comp["doppler"].ndim == 1
+        assert comp["a"].shape == (1, 1, comp["tau"].shape[0])
     h = free_space_channel(np.array([[0.0, 0, 0]]),
                            np.array([[0.25, 0, 0]]), wavelength)[0, 0]
     # 幅度：LOS 的 a 为实数，|a| = 1/(4πd) = K·|h|（K=1/(4π) 正实数）

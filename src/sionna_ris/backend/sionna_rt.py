@@ -287,6 +287,19 @@ class SionnaRTBackend:
                       convention: str = "sionna") -> dict:
         """Extract non-RIS path components (LOS and multipath) from sionna.
 
+        Warning: the defaults only guarantee the LOS path. The default
+        ``samples_per_src=1`` samples a single direction per source,
+        which reliably finds LOS but typically misses specular and
+        multipath paths; those need ``samples_per_src >= 1e5``. The
+        default ``max_depth=1`` means LOS plus a single bounce; a
+        double bounce requires passing ``max_depth=2`` explicitly.
+
+        Warning: the object indices in the PathSolver's
+        ``paths.objects`` are opaque IDs and do not follow the name
+        order of ``sorted(scene.objects)``; map them to names via
+        ``scene.objects[name].object_id`` and, when debugging,
+        calibrate against a known path first.
+
         Args:
             tx_name: Name of the transmitter in the scene.
             rx_name: Name of the receiver in the scene.
@@ -305,8 +318,10 @@ class SionnaRTBackend:
 
         Returns:
             Dict with ``a`` (complex), ``tau`` and ``doppler`` arrays of
-            the selected device pair, each shaped ``[rx_ant, tx_ant,
-            paths]``.
+            the selected device pair. ``a`` is shaped
+            ``[rx_ant, tx_ant, paths]`` (``[1, 1, paths]`` for
+            single-antenna devices); ``tau`` and ``doppler`` are 1-D
+            ``[paths]``.
 
         Raises:
             ValueError: If no scene was given at construction, a device

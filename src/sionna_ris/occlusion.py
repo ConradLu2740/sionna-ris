@@ -50,7 +50,8 @@ def mask_from_spheres(from_pts: np.ndarray,
         length = np.linalg.norm(seg, axis=-1)                    # [A,B]
         # Projection parameter of the sphere center onto each leg,
         # clamped to the segment (not the infinite line).
-        t = np.einsum("abc,c->ab", seg, sphere.center - from_pts) / (length ** 2 + 1e-300)
+        to_center = sphere.center[None, :] - from_pts                # [A,3]
+        t = np.einsum("abc,ac->ab", seg, to_center) / (length ** 2 + 1e-300)
         t = np.clip(t, 0.0, 1.0)
         closest = from_pts[:, None, :] + t[..., None] * seg      # [A,B,3]
         dist = np.linalg.norm(closest - sphere.center, axis=-1)  # [A,B]

@@ -248,7 +248,7 @@ class SionnaRTBackend:
         rx_points = np.asarray(rx_points, dtype=np.float64)
         h = free_space_channel(panel.element_positions, rx_points, wavelength,
                                amplitude=amplitude, exponent=exponent)
-        h = apply_element_factor(h, rx_points, panel.element_positions, panel)
+        h = apply_element_factor(h, panel.element_positions, rx_points, panel)
         _, mask_to = _occluder_masks(None, rx_points,
                                      panel.element_positions, occluders,
                                      sphere_mask_fn=self._sphere_mask)

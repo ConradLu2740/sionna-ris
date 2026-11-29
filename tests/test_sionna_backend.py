@@ -191,6 +191,25 @@ def test_non_ris_paths_module_convention():
         be.non_ris_paths("tx", "rx", convention="bogus")
 
 
+def test_element_factor_rx_leg_matches_free_space():
+    # 两后端在 element_factor 下 rx 腿逐位一致（且形状为 [N, B]）。
+    # 无遮挡体时 sionna 后端与 numpy 后端同几何，此前 rx 腿的因子
+    # 轴错位在 N!=B 时直接抛 ValueError，两后端都过不去。
+    layout = dict(center=[0.0, 1.0, 0.0], normal=[0, 1, 0],
+                  layout=(2, 2, 0.5))                    # N = 4
+    patterned = PanelSpec(**layout,
+                          element_factor=lambda k_in, k_out:
+                          np.clip(np.sum(k_in * np.array([0.0, 1.0, 0.0]),
+                                         axis=-1), 0.0, 1.0))
+    tx = np.array([[-1.0, 0.0, 0.5]])
+    rx = np.array([[0.5, 3.0, 0.5], [-0.5, 3.0, -0.5]])  # B = 2 != N
+    fs = FreeSpaceBackend().per_element_channels(tx, rx, patterned, 0.01)
+    sr = SionnaRTBackend().per_element_channels(tx, rx, patterned, 0.01)
+    assert fs.h_rx.shape == (4, 2) and sr.h_rx.shape == (4, 2)
+    assert np.allclose(fs.h_rx, sr.h_rx, atol=1e-12)
+    assert np.allclose(fs.h_tx, sr.h_tx, atol=1e-12)
+
+
 def test_provider_cache_key_includes_variant():
     # #5：provider 的场景绑定在建造时的 mi.variant() 上，缓存键必须
     # 含当前变体名，否则 mi.set_variant() 之后会命中旧变体建的场景。

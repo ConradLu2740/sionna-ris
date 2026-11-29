@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from sionna_ris.backend.free_space import FreeSpaceBackend
+from sionna_ris.geometry import free_space_channel
 from sionna_ris.occlusion import ExternalMaskProvider, Sphere
 from sionna_ris.panel import PanelSpec
 
@@ -109,6 +110,58 @@ def test_element_factor_changes_channel():
     r_iso = be.elements_to_rx(rx, iso, 0.01)
     r_dir = be.elements_to_rx(rx, directional, 0.01)
     assert not np.allclose(r_iso, r_dir)
+
+
+def _cosine_pattern(k_in, k_out):
+    """Cosine pattern clipped at zero (incidence from behind kills)."""
+    return np.clip(np.sum(k_in * _COSINE_NORMAL, axis=-1), 0.0, 1.0)
+
+
+_COSINE_NORMAL = np.array([0.0, 1.0, 0.0])
+
+
+def test_element_factor_rx_leg_per_leg():
+    # rx 腿的 element_factor 逐腿施加，因子形状 [N, B] 与 h_rx 一致。
+    # 旧实现把 (rx_points, element_positions) 的顺序传给
+    # apply_element_factor，算出 [B, N] 的因子去乘 [N, B] 的 h：
+    # N!=B 时广播失败，N=B 时因子被转置使用（见下一个测试）。
+    layout = dict(center=[0.0, 1.0, 0.0], normal=[0, 1, 0],
+                  layout=(2, 2, 0.5))                    # N = 4
+    patterned = PanelSpec(**layout, element_factor=_cosine_pattern)
+    rx = np.array([[0.5, 3.0, 0.5],                     # B = 3，面板正面
+                   [-0.5, 3.0, -0.5],                   # 正面
+                   [0.0, -1.0, 0.0]])                   # 背面（cos 裁零）
+    be = FreeSpaceBackend()
+    h_rx = be.elements_to_rx(rx, patterned, 0.01)
+    assert h_rx.shape == (4, 3)
+    # 逐腿复算：k_in = (rx - 阵元)/d（信号传播方向，阵元->端点）
+    els = patterned.element_positions
+    k_in = rx[None, :, :] - els[:, None, :]                     # [N, B, 3]
+    k_in = k_in / np.linalg.norm(k_in, axis=-1, keepdims=True)
+    cos_theta = np.clip(np.sum(k_in * _COSINE_NORMAL, axis=-1), 0.0, 1.0)
+    expected = free_space_channel(els, rx, 0.01) * cos_theta
+    assert np.allclose(h_rx, expected, rtol=1e-12)
+    assert np.all(h_rx[:, 2] == 0)          # 背面 rx 的腿全被裁掉
+    assert np.all(h_rx[:, :2] != 0)         # 正面 rx 的腿保留
+
+
+def test_element_factor_rx_leg_not_transposed():
+    # N=B 时旧代码不炸，但 [N,N]*[N,N] 把因子转置用，静默错值。
+    # 抓法：rx 整体在面板背面，按正确语义（k_in = 阵元->rx）每条腿的
+    # cos 都该裁零；转置后的因子取自反方向，会全部保留。
+    # 单面余弦只保留 k_in 与法向同向的腿：tx 腿要 tx 在面板背面
+    # （阵元<-tx 朝 +y），rx 腿要 rx 在正面；这里 rx 在背面，全裁。
+    layout = dict(center=[0.0, 1.0, 0.0], normal=[0, 1, 0],
+                  layout=(2, 1, 1.0))                    # N = 2
+    patterned = PanelSpec(**layout, element_factor=_cosine_pattern)
+    tx = np.array([[0.5, -1.0, 0.0]])                    # 面板背面（保留）
+    rx = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])    # B = 2 = N，背面（裁）
+    be = FreeSpaceBackend()
+    h_tx = be.tx_to_elements(tx, patterned, 0.01)
+    h_rx = be.elements_to_rx(rx, patterned, 0.01)
+    assert h_rx.shape == (2, 2)
+    assert np.all(h_rx == 0)          # 背面 rx：正确语义下全裁
+    assert np.all(h_tx != 0)          # 对照：背面 tx 腿保留（不是全链路崩）
 
 
 def test_bare_sphere_occluder_rejected():

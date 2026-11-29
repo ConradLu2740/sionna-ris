@@ -31,5 +31,5 @@ jobs:
           python-version: "3.11"
       - name: Install with sionna extra
         run: pip install -e '.[test,sionna]'
-      - name: Pytest (sionna backend)
-        run: pytest tests/test_sionna_backend.py -v
+      - name: Pytest (full suite; sionna tests gate on a drjit backend)
+        run: pytest tests/ -v

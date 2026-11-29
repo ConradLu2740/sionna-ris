@@ -104,3 +104,14 @@ class PanelSpec:
     def num_elements(self) -> int:
         """Number of elements ``N``."""
         return int(self._element_positions.shape[0])
+
+    @property
+    def in_plane_axes(self) -> Tuple[np.ndarray, np.ndarray]:
+        """The two in-plane axes of the panel, shape ``[3]`` each.
+
+        The same deterministic pair used to expand ``layout``: the first
+        axis is the ``nx`` direction, the second the ``ny`` direction,
+        both orthogonal to the normal and to each other. Useful to orient
+        external geometry (e.g. an occluder box) with the panel.
+        """
+        return self._in_plane_axes()

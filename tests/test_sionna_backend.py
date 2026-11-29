@@ -15,7 +15,7 @@ mi = pytest.importorskip("mitsuba")
 
 from sionna_ris.backend.free_space import FreeSpaceBackend
 from sionna_ris.backend.sionna_rt import SionnaRTBackend
-from sionna_ris.occlusion import Sphere
+from sionna_ris.occlusion import Mesh, Sphere
 from sionna_ris.panel import PanelSpec
 
 try:  # CUDA when available (sionna-rt needs it); scalar otherwise.
@@ -174,3 +174,157 @@ def test_non_ris_paths_module_convention():
     assert abs(k.imag) < 1e-4 * abs(k) and k.real > 0
     with pytest.raises(ValueError):
         be.non_ris_paths("tx", "rx", convention="bogus")
+
+
+def test_provider_cache_key_includes_variant():
+    # #5：provider 的场景绑定在建造时的 mi.variant() 上，缓存键必须
+    # 含当前变体名，否则 mi.set_variant() 之后会命中旧变体建的场景。
+    # 这里只单测键的构造，不真切变体：mi.set_variant 是进程全局状态，
+    # 在本文件内切换会污染同进程其他测试（它们建在同一变体上）。
+    from sionna_ris.backend.sionna_rt import _provider_key
+
+    spheres = [Sphere([0.0, 2.5, 0], 0.5)]
+    geometry = tuple((tuple(np.round(s.center, 12)), s.radius)
+                     for s in spheres)
+    key_a = _provider_key(spheres, "scalar_rgb")
+    key_b = _provider_key(spheres, "cuda_ad_mono_polarized")
+    # 不同变体 -> 不同键；同变体同几何 -> 相等键；几何部分保持原格式
+    assert key_a != key_b
+    assert key_a == _provider_key(spheres, "scalar_rgb")
+    assert key_a[0] == "scalar_rgb"
+    assert key_a[1] == geometry
+    # 空遮挡体集的键同样带变体名
+    assert _provider_key([], "scalar_rgb") != _provider_key([],
+                                                           "llvm_ad_mono")
+    # 键可哈希（dict/OrderedDict 的键必须可哈希）
+    assert len({key_a, key_b, key_a}) == 2
+
+
+def test_provider_cache_key_tracks_active_variant():
+    # #5 的集成侧：_sphere_mask 实际使用的缓存键必须包含当前变体名。
+    # 不调 mi.set_variant（进程全局状态，会污染同进程其他测试），
+    # 改为验证 mi.variant() 出现在缓存键里。
+    be = SionnaRTBackend()
+    spheres = [Sphere([0.0, 2.5, 0], 0.5)]
+    pts = np.array([[0.0, 0.0, 0.0]])
+    mask = be._sphere_mask(pts, np.array([[0.0, 5.0, 0.0]]), spheres)
+    assert mask.shape == (1, 1)
+    assert len(be._provider_cache) == 1
+    (key,) = be._provider_cache
+    assert key[0] == mi.variant()
+    assert key[1] == tuple((tuple(np.round(s.center, 12)), s.radius)
+                           for s in spheres)
+
+
+def test_provider_cache_bounded_fifo():
+    # #6：每个遮挡体集一个 mitsuba 场景，动画遮挡体（每帧新球集）会
+    # 让无界 dict 无限泄漏。缓存上限 32 + FIFO 淘汰最早插入项。
+    from sionna_ris.backend.sionna_rt import (_PROVIDER_CACHE_LIMIT,
+                                              _provider_key)
+
+    be = SionnaRTBackend()
+    from_pts = np.array([[0.0, 0.0, 0.0]])
+    to_pts = np.array([[0.0, 5.0, 0.0]])
+    sets = [[Sphere([float(i), 2.5, 0], 0.5)] for i in range(33)]
+    keys = [_provider_key(s, mi.variant()) for s in sets]
+
+    be._sphere_mask(from_pts, to_pts, sets[0])
+    first_provider = be._provider_cache[keys[0]]
+    for spheres in sets[1:]:
+        be._sphere_mask(from_pts, to_pts, spheres)
+
+    # 上限 32，且淘汰的是最早插入的那个键
+    assert len(be._provider_cache) == _PROVIDER_CACHE_LIMIT
+    assert keys[0] not in be._provider_cache
+    assert keys[-1] in be._provider_cache          # 最新插入的仍在
+    # 被淘汰的键再次访问会重建（provider 对象焕然一新）而不是报错
+    mask = be._sphere_mask(from_pts, to_pts, sets[0])
+    assert mask.shape == (1, 1)
+    assert be._provider_cache[keys[0]] is not first_provider
+    assert len(be._provider_cache) == _PROVIDER_CACHE_LIMIT
+    # 掩码语义在重建后仍然正确（球心在 (0,2.5,0)，腿沿 y 轴 -> 被挡）
+    assert mask[0, 0] == 0
+
+
+def _wall_mesh(center, half):
+    """Inline mitsuba shape dict for a thin cubic wall (no fixture file)."""
+    return Mesh({
+        "type": "cube",
+        "to_world": mi.ScalarTransform4f.translate(center).scale(half),
+    })
+
+
+def test_ray_test_mesh_wall_blocks_crossing_leg():
+    # 内联 mitsuba dict 定义的薄墙（中心 y=5，x/z 向半宽 2、y 向半厚 0.1）：
+    # dict source 直接作 scene 子条目（自带 "type" 键，不与 scene 的
+    # "type": "scene" 冲突），穿墙腿掩码 0、绕开腿掩码 1
+    from sionna_ris.backend.sionna_rt import RayTestProvider
+
+    provider = RayTestProvider([_wall_mesh([0.0, 5.0, 0.0],
+                                           [2.0, 0.1, 2.0])])
+    a = np.array([[0.0, 0, 0], [5.0, 0, 0]])
+    b = np.array([[0.0, 10, 0], [5.0, 10, 0]])
+    mask = provider(a, b, None)
+    assert mask.shape == (2, 2)
+    assert mask[0, 0] == 0    # (0,0,0)->(0,10,0) 穿过 (0,5,0)，墙内
+    assert mask[0, 1] == 1    # 该腿在 y=5 处 x=2.5，墙外（半宽 2）
+    assert mask[1, 0] == 1    # 对称，同样绕开
+    assert mask[1, 1] == 1    # x=5 全程在墙外
+
+
+def test_ray_test_mesh_wall_end_to_end():
+    # 端到端：tx 腿穿墙被置零，rx 腿（阵元与 rx 同在墙上方）不受影响
+    tx = np.array([[0.0, 0, 0]]); rx = np.array([[0.0, 10, 0]])
+    panel = PanelSpec(center=[0.0, 7.5, 0], normal=[0, 1, 0],
+                      layout=(1, 1, 1.0))
+    be = SionnaRTBackend()
+    wall = _wall_mesh([0.0, 5.0, 0.0], [2.0, 0.1, 2.0])
+    free = be.per_element_channels(tx, rx, panel, 0.01)
+    blocked = be.per_element_channels(tx, rx, panel, 0.01,
+                                      occluders=[wall])
+    assert abs(free.h_tx[0, 0]) > 0 and blocked.h_tx[0, 0] == 0
+    assert blocked.h_rx[0, 0] != 0
+    # mesh 键可哈希：provider 缓存实收一条且被复用
+    assert len(be._provider_cache) == 1
+
+
+def test_ray_test_mixed_sphere_and_mesh():
+    # 球+mesh 混合列表：球挡 tx 腿、墙挡 rx 腿，两种遮挡都生效
+    tx = np.array([[0.0, 0, 0]]); rx = np.array([[0.0, 10, 0]])
+    panel = PanelSpec(center=[0.0, 2.5, 0], normal=[0, 1, 0],
+                      layout=(1, 1, 1.0))
+    sphere = Sphere([0.0, 1.25, 0], 0.5)               # 球心在 tx 腿上
+    wall = _wall_mesh([0.0, 6.0, 0.0], [2.0, 0.1, 2.0])  # 墙横跨 rx 腿
+    be = SionnaRTBackend()
+    free = be.per_element_channels(tx, rx, panel, 0.01)
+    only_sphere = be.per_element_channels(tx, rx, panel, 0.01,
+                                          occluders=[sphere])
+    only_wall = be.per_element_channels(tx, rx, panel, 0.01,
+                                        occluders=[wall])
+    both = be.per_element_channels(tx, rx, panel, 0.01,
+                                   occluders=[sphere, wall])
+    assert abs(free.h_tx[0, 0]) > 0 and abs(free.h_rx[0, 0]) > 0
+    assert only_sphere.h_tx[0, 0] == 0 and only_sphere.h_rx[0, 0] != 0
+    assert only_wall.h_tx[0, 0] != 0 and only_wall.h_rx[0, 0] == 0
+    assert both.h_tx[0, 0] == 0 and both.h_rx[0, 0] == 0
+
+
+def test_provider_key_supports_mixed_mesh_list():
+    # _provider_key 泛化：球部分保持既有几何格式，mesh 部分可哈希可复现
+    from pathlib import Path
+
+    from sionna_ris.backend.sionna_rt import _provider_key
+
+    wall = _wall_mesh([0.0, 5.0, 0.0], [2.0, 0.1, 2.0])
+    sphere = Sphere([0.0, 2.5, 0], 0.5)
+    key = _provider_key([sphere, wall], "scalar_rgb")
+    assert key[0] == "scalar_rgb"
+    assert key[1][0] == (tuple(np.round(sphere.center, 12)), sphere.radius)
+    assert key == _provider_key([sphere, wall], "scalar_rgb")
+    assert len({key, _provider_key([sphere, wall], "llvm_ad_mono")}) == 2
+    # 文件路径 source：键取 str 形式（str 与 Path 等价）
+    file_mesh = Mesh(Path(__file__))
+    key_file = _provider_key([file_mesh], "scalar_rgb")
+    assert key_file[1] == (("path", str(Path(__file__))),)
+    assert key_file == _provider_key([Mesh(str(Path(__file__)))],
+                                     "scalar_rgb")

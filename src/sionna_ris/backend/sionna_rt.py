@@ -4,8 +4,9 @@
 
 The RIS per-element channels are computed by the module itself (same
 geometry and amplitude law as the free-space backend); sionna contributes
-occlusion (mitsuba ``ray_test`` against spherical occluders) and the
-non-RIS path components (LOS and multipath) through its PathSolver.
+occlusion (mitsuba ``ray_test`` against spherical and mesh occluders)
+and the non-RIS path components (LOS and multipath) through its
+PathSolver.
 
 Values extracted from sionna follow sionna's own convention
 (``e^{-j2*pi*f*tau}``, i.e. the standard baseband channel). Combine them
@@ -13,16 +14,23 @@ with module outputs (``e^{+jkd}``) only after the boundary conversion the
 spec pins (D13).
 """
 
-from typing import Sequence
+from collections import OrderedDict
+from typing import Sequence, Union
 
 import numpy as np
 
 from sionna_ris.backend.base import _occluder_masks, apply_element_factor
 from sionna_ris.channel import RISChannel
 from sionna_ris.geometry import free_space_channel
-from sionna_ris.occlusion import Sphere
+from sionna_ris.occlusion import Mesh, Sphere
 
 C = 299_792_458.0  # speed of light [m/s]
+
+# Upper bound on cached RayTestProviders per backend. Every occluder set
+# costs one mitsuba scene, so an unbounded cache leaks memory on animated
+# occluders (a new sphere set every frame). Excess entries are evicted in
+# insertion order (FIFO).
+_PROVIDER_CACHE_LIMIT = 32
 
 
 def _import_mitsuba():
@@ -52,28 +60,97 @@ def _select_pair(arr: np.ndarray, rx_idx: int, tx_idx: int) -> np.ndarray:
     raise ValueError(f"unexpected Paths array rank {arr.ndim}")
 
 
-class RayTestProvider:
-    """Occlusion provider: mitsuba ``ray_test`` against spherical occluders.
+def _mesh_entry(source) -> dict:
+    """Scene-dict child entry for a :class:`Mesh` source.
 
-    Builds its own mitsuba scene from the sphere list (the app's sionna
-    scene is not involved), so the provider is variant-agnostic: it
-    batches in packet variants (cuda/llvm AD) and loops in the scalar
-    variant.
+    A dict source is nested as its own child entry: mitsuba reads the
+    child's ``"type"`` key as the shape plugin name, so it does not
+    collide with the scene's ``"type": "scene"``. A path source becomes
+    a ``mesh`` plugin loading the file.
+    """
+    if isinstance(source, dict):
+        return dict(source)
+    return {"type": "mesh", "filename": str(source)}
+
+
+def _freeze(value):
+    """Recursively convert ``value`` into a hashable, comparable form.
+
+    Dicts become sorted ``(key, value)`` tuples, sequences become
+    tuples; anything else that is not a plain scalar (e.g. a mitsuba
+    transform inside a shape dict) is reduced to its ``repr`` so equal
+    sources yield equal cache keys.
+    """
+    if isinstance(value, dict):
+        return tuple(sorted((str(k), _freeze(v)) for k, v in value.items()))
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(v) for v in value)
+    if isinstance(value, (str, bytes, bool, int, float, complex)) \
+            or value is None:
+        return value
+    return repr(value)
+
+
+def _mesh_geometry(source) -> tuple:
+    """Hashable cache-key fragment for a :class:`Mesh` source.
+
+    Paths are keyed by their string form; dicts are frozen into sorted
+    ``(key, value)`` tuples (nested), so two equal sources share one
+    cache entry.
+    """
+    if isinstance(source, dict):
+        return ("dict", _freeze(source))
+    return ("path", str(source))
+
+
+def _provider_key(occluders: Sequence[Union[Sphere, Mesh]], variant: str):
+    """Cache key for a :class:`RayTestProvider` of ``occluders``.
+
+    The key is ``(variant, geometry)``: the mitsuba variant is part of
+    it because a provider's scene is bound to the variant that was
+    active when the scene was built. Caching on geometry alone would
+    keep serving a stale scene after ``mi.set_variant`` switched the
+    active variant (issue #5).
+
+    Sphere fragments keep their ``(center, radius)`` form; a mesh
+    contributes a hashable form of its source, so mixed occluder lists
+    (spheres and meshes in one list) cache correctly too.
+    """
+    geometry = tuple(
+        _mesh_geometry(o.source) if isinstance(o, Mesh)
+        else (tuple(np.round(o.center, 12)), o.radius)
+        for o in occluders)
+    return (variant, geometry)
+
+
+class RayTestProvider:
+    """Occlusion provider: mitsuba ``ray_test`` against the occluders.
+
+    Builds its own mitsuba scene from the occluder list (the app's
+    sionna scene is not involved): spheres become ``sphere`` children,
+    meshes become their source's shape (a file-loaded ``mesh`` or an
+    inline shape dict). The scene is bound to the mitsuba variant
+    active at construction: the provider batches in packet variants
+    (cuda/llvm AD) and loops in the scalar variant.
 
     Args:
-        spheres: Occluders; an empty list leaves all legs open.
+        occluders: Occluders; an empty list leaves all legs open.
+            Spheres and meshes may be mixed in one list.
     """
 
-    def __init__(self, spheres: Sequence[Sphere]):
+    def __init__(self, occluders: Sequence[Union[Sphere, Mesh]]):
         mi = _import_mitsuba()
         scene_dict = {"type": "scene"}
-        for i, sphere in enumerate(spheres):
-            center = [float(c) for c in sphere.center]
-            scene_dict[f"sphere_{i}"] = {
-                "type": "sphere",
-                "to_world": mi.ScalarTransform4f.translate(center)
-                .scale([float(sphere.radius)] * 3),
-            }
+        for i, occluder in enumerate(occluders):
+            if isinstance(occluder, Mesh):
+                scene_dict[f"mesh_{i}"] = _mesh_entry(occluder.source)
+            else:
+                center = [float(c) for c in occluder.center]
+                scene_dict[f"sphere_{i}"] = {
+                    "type": "sphere",
+                    "to_world": mi.ScalarTransform4f.translate(center)
+                    .scale([float(occluder.radius)] * 3),
+                }
         self._scene = mi.load_dict(scene_dict)
         self._scalar = "scalar" in mi.variant()
 
@@ -123,18 +200,23 @@ class SionnaRTBackend:
     Args:
         scene: Optional sionna-rt scene, required only by
             :meth:`non_ris_paths`. The RIS occlusion path does not use it
-            (occluders are the explicit sphere set).
+            (occluders are the explicit sphere/mesh set).
     """
 
     def __init__(self, scene=None):
         self.scene = scene
-        self._provider_cache = {}
+        # OrderedDict so the oldest inserted provider can be evicted in
+        # O(1) once the cache exceeds _PROVIDER_CACHE_LIMIT.
+        self._provider_cache = OrderedDict()
 
-    def _sphere_mask(self, from_pts, to_pts, spheres):
-        key = tuple((tuple(np.round(s.center, 12)), s.radius) for s in spheres)
+    def _sphere_mask(self, from_pts, to_pts, occluders):
+        mi = _import_mitsuba()
+        key = _provider_key(occluders, mi.variant())
         if key not in self._provider_cache:
-            self._provider_cache[key] = RayTestProvider(spheres)
-        return self._provider_cache[key](from_pts, to_pts, spheres)
+            self._provider_cache[key] = RayTestProvider(occluders)
+            while len(self._provider_cache) > _PROVIDER_CACHE_LIMIT:
+                self._provider_cache.popitem(last=False)
+        return self._provider_cache[key](from_pts, to_pts, occluders)
 
     def tx_to_elements(self,
                        tx_points: np.ndarray,

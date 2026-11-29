@@ -16,7 +16,7 @@ jobs:
         run: pip install -e '.[test]'
       - name: Pytest
         run: pytest tests/ -v
-      - name: Pylint (gate: 10.00/10)
+      - name: "Pylint (gate: 10.00/10)"
         run: pylint --rcfile=pylintrc src/
 
   test-sionna:

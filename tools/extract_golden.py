@@ -157,6 +157,11 @@ def main():
         S_R_raw=S_R_raw,
         S_R_masked=S_R_masked,
         v_S_R=masks["S_R"].astype(np.float64),
+        # 直连链路（ROI<->AP，不经 RIS）与其余掩码：适配 example 拼 H_s 用
+        roi_occ=roi.reshape(-1).astype(np.float64),
+        v_A_S=masks["A_S"].astype(np.float64),
+        v_S_A=masks["S_A"].astype(np.float64),
+        v_R_S=masks["R_S"].astype(np.float64),
         expected_H_t0=H_t0,
         cond_feature=cond_frame0,
     )

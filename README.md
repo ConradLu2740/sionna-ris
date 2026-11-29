@@ -42,7 +42,8 @@ PhaseSchedule┘        (h_tx [A,N], h_rx [N,B])                    [T,B,A]
   CIR with time zero at TX emission.
 - Two backends: `FreeSpaceBackend` (pure numpy; occlusion from external
   masks or spherical occluders) and `SionnaRTBackend` (mitsuba
-  `ray_test` occlusion plus non-RIS path extraction via PathSolver).
+  `ray_test` occlusion against spheres and meshes, plus non-RIS path
+  extraction via PathSolver).
   Same geometry and amplitude law in both; the degenerate test pins them
   to each other.
 
@@ -59,13 +60,13 @@ aps = np.random.normal(size=(12, 3))           # 12 AP antennas
 roi = np.random.normal(size=(4096, 3))         # 4096 ROI unit centers
 
 backend = FreeSpaceBackend()
-h_tx = backend.tx_to_elements(aps, panel, wavelength=0.01)
-h_rx = backend.elements_to_rx(roi, panel, wavelength=0.01)
-
 schedule = PhaseSchedule(np.zeros((8, 16)))    # 8 frames of 16 phases
 H = backend.per_element_channels(aps, roi, panel, 0.01).apply(schedule)
 # H[t, b, a]: end-to-end channel for configuration t
 ```
+
+二次开发（自定义后端、遮挡 provider、阵元方向图、连续时间相位源）见
+[docs/extending.md](docs/extending.md)。
 
 ## Golden benchmark / 黄金基准
 
@@ -88,24 +89,25 @@ pip install -e '.[test]'         # + pytest, pylint
 ## Tests / 测试
 
 ```bash
-pytest tests/ -v          # 36 tests; sionna-only tests skip without the extra
+pytest tests/ -v          # sionna-only tests skip without the extra
 pylint --rcfile=pylintrc src/   # 10.00/10
 ```
 
 ## Status / 状态
 
-v1: per-element channels, frame-level schedules, two backends, golden
-benchmark (including a non-zero-frame phase-sign check), boundary
-convention conversion (`non_ris_paths(convention="module")`).
+v1.1 (current): per-element channels, frame-level schedules, two
+backends, golden benchmark (including a non-zero-frame phase-sign
+check), boundary convention conversion
+(`non_ris_paths(convention="module")`); mesh occluders (walls and
+furniture as mitsuba dicts or files, `SionnaRTBackend` only) and the
+scene helpers (`add_ris_panel`, `build_scene`; the panel enters the
+scene as an occluder, never a tracked reflector); the extension guide
+(`docs/extending.md`) and the phase-optimization example with pinned
+regression numbers (`examples/phase_optimization.py`).
 
-v1.1 (deferred, see the spec's v2.1 notes): mesh occluders (walls,
-furniture) and the `build_scene` scene helper. v1 occludes against
-spherical occluders or externally supplied masks; an application needing
-wall occlusion implements the provider protocol (a ~20-line function).
-
-Not in v1: phase optimization, RIS-RIS multi-bounce,
-transmission-type RIS, mobility, continuous-time schedules (the seam
-exists).
+Not in the module: phase optimization (app layer; the example shows the
+pattern), RIS-RIS multi-bounce, transmission-type RIS, mobility,
+continuous-time schedules (the seam exists).
 
 ## License / 许可
 

@@ -5,12 +5,13 @@
 from sionna_ris.backend import FreeSpaceBackend, SionnaRTBackend
 from sionna_ris.channel import RISChannel
 from sionna_ris.geometry import free_space_channel
-from sionna_ris.occlusion import (ExternalMaskProvider, Sphere,
+from sionna_ris.occlusion import (ExternalMaskProvider, Mesh, Sphere,
                                   mask_from_spheres)
 from sionna_ris.panel import PanelSpec
 from sionna_ris.phase import PhaseSchedule
+from sionna_ris.scene import add_ris_panel, build_scene
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "FreeSpaceBackend",
@@ -18,8 +19,11 @@ __all__ = [
     "RISChannel",
     "free_space_channel",
     "ExternalMaskProvider",
+    "Mesh",
     "Sphere",
     "mask_from_spheres",
+    "add_ris_panel",
+    "build_scene",
     "PanelSpec",
     "PhaseSchedule",
     "__version__",

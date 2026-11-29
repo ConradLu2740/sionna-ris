@@ -103,15 +103,15 @@ _MIN_LEG = 1e-9  # mirrored from geometry; legs shorter than this are singular
 def apply_element_factor(h, from_pts, to_pts, panel):
     """Multiply a leg's channel by the panel's element factor, if any.
 
-    ``panel.element_factor`` is evaluated once per (endpoint, element)
-    pair with the leg's propagation direction and its reverse:
-    ``k_in = (to - from)/d`` (incident at the element) and
-    ``k_out = (from - to)/d`` (reradiated). The callable must be
+    ``panel.element_factor`` is evaluated once per (from, to) pair
+    with the leg's propagation direction and its reverse:
+    ``k_in = (to - from)/d`` (along propagation) and
+    ``k_out = (from - to)/d`` (reversed). The callable must be
     vectorized: it receives arrays of shape ``[..., 3]`` and returns an
     array broadcastable to the pair shape.
 
     Args:
-        h: Leg channel, shape ``[A, B]`` (endpoints by elements).
+        h: Leg channel, shape ``[A, B]`` (from side by to side).
         from_pts: Leg start points, shape ``[A, 3]``.
         to_pts: Leg end points, shape ``[B, 3]``.
         panel: Panel whose ``element_factor`` is applied; ``None``

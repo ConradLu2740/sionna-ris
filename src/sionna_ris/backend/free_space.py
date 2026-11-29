@@ -47,7 +47,9 @@ class FreeSpaceBackend:
         rx_points = np.asarray(rx_points, dtype=np.float64)
         h = free_space_channel(panel.element_positions, rx_points, wavelength,
                                amplitude=amplitude, exponent=exponent)
-        h = apply_element_factor(h, rx_points, panel.element_positions, panel)
+        # from/to 按信号传播方向传（阵元 -> rx），因子才是 [N, B]；
+        # 传反了会算出 [B, N] 的因子，N=B 时转置错值、N!=B 时广播失败。
+        h = apply_element_factor(h, panel.element_positions, rx_points, panel)
         _, mask_to = _occluder_masks(None, rx_points,
                                      panel.element_positions, occluders)
         if mask_to is not None:

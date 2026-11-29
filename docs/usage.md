@@ -270,11 +270,26 @@ print(f"|h_tx| 各向同性 {np.abs(h_tx_iso).sum():.6f} -> "
 print(f"Friis 口径每腿 = K × 模块腿：{K * np.abs(h_tx_pat).sum():.3e}")
 # |h_tx| 各向同性 3.108516 -> 双面余弦 1.208342
 # Friis 口径每腿 = K × 模块腿：9.616e-04
+
+# 端到端：方向图同时作用在两条腿上，两跳 = Σ_n h_tx[n]·Φ_n·h_rx[n]
+# （h_tx/h_rx 已各自含方向图因子，Φ=1 零相位）
+ch_iso = be.per_element_channels(tx1, rx_front, panel, lam)
+ch_pat = be.per_element_channels(tx1, rx_front, panel_pat, lam)
+H_iso = ch_iso.apply(PhaseSchedule(np.zeros((1, 16))))[0, 0, 0]
+H_pat = ch_pat.apply(PhaseSchedule(np.zeros((1, 16))))[0, 0, 0]
+print(f"|H| 各向同性 {abs(H_iso):.6f} -> 双面余弦 {abs(H_pat):.6f} "
+      f"({20 * np.log10(abs(H_pat) / abs(H_iso)):+.2f} dB)")
+print(f"Friis 口径两跳 = K² × 模块两跳：{K ** 2 * abs(H_pat):.3e}")
+# |H| 各向同性 0.312867 -> 双面余弦 0.045615（-16.73 dB）
+# Friis 口径两跳 = K² × 模块两跳：2.889e-08
 ```
 
-端点在法向两侧时，extending.md 第 3 节的单面余弦（背面入射裁零）会把一条腿
-清零；双面余弦对两侧入射都按 `|cos|` 衰减。方向图的具体形状（旁瓣、单元间
-耦合）由应用层自己的回调决定，模块只提供接入点。
+端点在法向两侧时（上例 rx 在面板背后），extending.md 第 3 节的单面余弦
+（背面入射裁零）会把一条腿清零；双面余弦对两侧入射都按 `|cos|` 衰减，两条腿
+都活。端到端 0.312867 → 0.045615（-16.73 dB）：方向图在收发两侧各衰减一次，
+比单看 tx 腿的 3.108516 → 1.208342 更狠，这就是两跳链路里方向图要按两条腿
+连乘的原因。方向图的具体形状（旁瓣、单元间耦合）由应用层自己的回调决定，
+模块只提供接入点。
 
 ## 注意事项
 
@@ -330,6 +345,6 @@ build_scene`
 黄金基准：`tests/golden/`（夹具 + `PROVENANCE.md` 的 sha256）。本地验证：
 
 ```bash
-pytest tests/ -v                  # 86 个测试
+pytest tests/ -v                  # 89 个测试
 pylint --rcfile=pylintrc src/     # 10.00/10
 ```

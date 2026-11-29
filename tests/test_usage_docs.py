@@ -257,7 +257,7 @@ def test_task7_element_factor_double_sided_cosine():
     # PanelSpec(element_factor=...) 接入，每条腿乘一次；Friis 口径
     # 每腿 = K × 模块腿。
     panel = _usage_panel()
-    tx1, _ = _usage_endpoints()
+    tx1, rx_front = _usage_endpoints()
     patterned = PanelSpec(center=[1.0, 2.0, 1.5], normal=[0, 1, 0],
                           layout=(4, 4, 0.1),
                           element_factor=double_sided_cosine)
@@ -282,3 +282,31 @@ def test_task7_element_factor_double_sided_cosine():
                       atol=5e-8)
     # 方向图不改几何：同一块面板，只有每腿因子不同
     assert np.allclose(patterned.element_positions, panel.element_positions)
+
+    # 端到端：方向图同时作用在两条腿上，两跳 = Σ_n h_tx[n]·Φ_n·h_rx[n]。
+    # rx_front 在面板法向另一侧（y=1.25 < 2），双面余弦两条腿都活。
+    ch_iso = be.per_element_channels(tx1, rx_front, panel, WAVELENGTH)
+    ch_pat = be.per_element_channels(tx1, rx_front, patterned, WAVELENGTH)
+    assert ch_pat.h_tx.shape == (1, 16) and ch_pat.h_rx.shape == (16, 1)
+    schedule = PhaseSchedule(np.zeros((1, patterned.num_elements)))
+    h_iso_e2e = ch_iso.apply(schedule)[0, 0, 0]
+    h_pat_e2e = ch_pat.apply(schedule)[0, 0, 0]
+    # 手工两跳复算：h_tx/h_rx 已各含方向图因子，零相位下直接逐阵元求和
+    manual = np.sum(ch_pat.h_tx[0] * ch_pat.h_rx[:, 0])
+    assert np.allclose(h_pat_e2e, manual, rtol=0.0, atol=1e-15)
+    # 文档打印的三个数字（.6f 半个末位 5e-7，.3e 半个末位 5e-11，dB 0.005）
+    assert np.isclose(abs(h_iso_e2e), 0.312867, rtol=0.0, atol=5e-7)
+    assert np.isclose(abs(h_pat_e2e), 0.045615, rtol=0.0, atol=5e-7)
+    assert np.isclose(k ** 2 * abs(h_pat_e2e), 2.889e-08, rtol=0.0,
+                      atol=5e-11)
+    gain_db = 20.0 * np.log10(abs(h_pat_e2e) / abs(h_iso_e2e))
+    assert np.isclose(gain_db, -16.73, rtol=0.0, atol=0.005)
+    # rx 腿的方向图因子同样逐腿生效（不裁零：双面余弦对背面 rx 也衰减）
+    k_in_rx = rx_front[None, :, :] - els[:, None, :]
+    k_in_rx = k_in_rx / np.linalg.norm(k_in_rx, axis=-1, keepdims=True)
+    factor_rx = np.abs(np.sum(k_in_rx * PANEL_NORMAL, axis=-1))[:, 0]  # [N]
+    assert np.all((factor_rx > 0) & (factor_rx <= 1.0))
+    assert np.allclose(ch_pat.h_rx[:, 0],
+                       free_space_channel(els, rx_front,
+                                          WAVELENGTH)[:, 0] * factor_rx,
+                       rtol=1e-12)

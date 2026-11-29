@@ -30,6 +30,20 @@ except (RuntimeError, ImportError):
 _PATH_SOLVER_OK = None
 
 
+def _import_sionna_rt():
+    """Import sionna.rt, skipping the test when the environment cannot.
+
+    On runners without a working drjit backend, importing sionna.rt itself
+    raises (TypeError from drjit on plain ubuntu-latest); that is an
+    environment limitation, not a module failure.
+    """
+    try:
+        import sionna.rt as sionna_rt
+        return sionna_rt
+    except (ImportError, RuntimeError, TypeError) as exc:
+        pytest.skip(f"sionna.rt unavailable in this environment: {exc}")
+
+
 def _path_solver_works():
     """Cached probe: can sionna-rt's PathSolver run in this environment?
 
@@ -110,7 +124,7 @@ def test_ray_test_provider_matches_numpy_criterion():
 
 
 def test_non_ris_paths_extracted():
-    sionna_rt = pytest.importorskip("sionna.rt")
+    sionna_rt = _import_sionna_rt()
     if not _path_solver_works():
         pytest.skip("sionna-rt PathSolver unavailable in this environment")
     scene = sionna_rt.Scene()
@@ -132,7 +146,7 @@ def test_non_ris_paths_module_convention():
     # Review Focus #4 的边界：sionna 的 a 是纯幅度（LOS 处为实数，
     # |a|=1/(4πd)），全信道相位在 tau：a·e^{-j2πfτ}。模块约定 e^{+jkd}
     # 是共轭相位：a·e^{+j2πfτ}。两者幅度差一个正实标定常数。
-    sionna_rt = pytest.importorskip("sionna.rt")
+    sionna_rt = _import_sionna_rt()
     if not _path_solver_works():
         pytest.skip("sionna-rt PathSolver unavailable in this environment")
     from sionna_ris.geometry import free_space_channel

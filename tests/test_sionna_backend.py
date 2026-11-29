@@ -27,6 +27,38 @@ except (RuntimeError, ImportError):
     mi.set_variant("scalar_rgb")
 
 
+_PATH_SOLVER_OK = None
+
+
+def _path_solver_works():
+    """Cached probe: can sionna-rt's PathSolver run in this environment?
+
+    On runners with neither CUDA nor a working scalar/LLVM drjit backend
+    (e.g. plain ubuntu-latest), sionna-rt raises deep inside drjit. The
+    two non_ris_paths tests skip there; the ray_test tests still run.
+    """
+    global _PATH_SOLVER_OK
+    if _PATH_SOLVER_OK is None:
+        try:
+            sionna_rt = __import__("sionna.rt", fromlist=["PathSolver"])
+            scene = sionna_rt.Scene()
+            scene.tx_array = sionna_rt.PlanarArray(
+                num_rows=1, num_cols=1, pattern="iso", polarization="V")
+            scene.rx_array = sionna_rt.PlanarArray(
+                num_rows=1, num_cols=1, pattern="iso", polarization="V")
+            scene.add(sionna_rt.Transmitter("tx", position=[0, 0, 0],
+                                            power_dbm=0))
+            scene.add(sionna_rt.Receiver("rx", position=[5, 0, 0]))
+            sionna_rt.PathSolver()(
+                scene, max_depth=1, samples_per_src=1, los=True,
+                specular_reflection=False, diffuse_reflection=False,
+                refraction=False, diffraction=False, seed=1)
+            _PATH_SOLVER_OK = True
+        except (ImportError, RuntimeError, TypeError):
+            _PATH_SOLVER_OK = False
+    return _PATH_SOLVER_OK
+
+
 def test_degenerate_matches_free_space():
     # 退化对拍：同一组球遮挡体，numpy 判据 vs ray_test 判据应一致
     tx = np.array([[0.0, 0, 0]]); rx = np.array([[0.0, 10, 0]])
@@ -79,6 +111,8 @@ def test_ray_test_provider_matches_numpy_criterion():
 
 def test_non_ris_paths_extracted():
     sionna_rt = pytest.importorskip("sionna.rt")
+    if not _path_solver_works():
+        pytest.skip("sionna-rt PathSolver unavailable in this environment")
     scene = sionna_rt.Scene()
     scene.tx_array = sionna_rt.PlanarArray(num_rows=1, num_cols=1,
                                            pattern="iso", polarization="V")
@@ -99,6 +133,8 @@ def test_non_ris_paths_module_convention():
     # |a|=1/(4πd)），全信道相位在 tau：a·e^{-j2πfτ}。模块约定 e^{+jkd}
     # 是共轭相位：a·e^{+j2πfτ}。两者幅度差一个正实标定常数。
     sionna_rt = pytest.importorskip("sionna.rt")
+    if not _path_solver_works():
+        pytest.skip("sionna-rt PathSolver unavailable in this environment")
     from sionna_ris.geometry import free_space_channel
 
     wavelength = 1.0                       # λ=1 m，相位不卷绕

@@ -13,12 +13,15 @@ _TINY = 1e-9
 
 
 def test_sign_convention_pinned():
-    # Review Focus #4：e^{+jkd} 符号钉死。λ=0.01，d=0.005 -> 相位 +pi/2
-    a = np.array([[0.0, 0, 0]]); b = np.array([[0.005, 0, 0]])
+    # Review Focus #4：e^{+jkd} 符号钉死。λ=0.01，d=0.0025 -> 相位 2π·0.25=+π/2
+    a = np.array([[0.0, 0, 0]]); b = np.array([[0.0025, 0, 0]])
     h = free_space_channel(a, b, wavelength=0.01, amplitude=1.0)
     assert h.shape == (1, 1)
     assert np.isclose(h[0, 0].real, 0.0, atol=1e-12)
-    assert np.isclose(h[0, 0].imag, 1.0 / 0.005)   # e^{+j pi/2}=+j
+    assert np.isclose(h[0, 0].imag, 1.0 / 0.0025)  # e^{+j π/2}=+j
+    # 对照：d=0.005 -> 相位 π -> -1（确认不是 e^{-jkd}）
+    h2 = free_space_channel(a, np.array([[0.005, 0, 0]]), wavelength=0.01)
+    assert np.isclose(h2[0, 0].real, -1.0 / 0.005, atol=1e-9)
 
 
 def test_amplitude_law_parameters():
@@ -32,8 +35,8 @@ def test_coincident_raises():
     a = np.array([[0.0, 0, 0]]); b = np.array([[0.0, 0, 0]])
     with pytest.raises(ValueError):
         free_space_channel(a, b, wavelength=0.01)
-    # 擦边球：刚好在阈值之上不抛，刚好在阈值之下抛
-    c = np.array([[_TINY, 0, 0]])
+    # 擦边球：严格小于阈值才抛（模块契约：legs shorter than 1e-9 m raise）
+    c = np.array([[_TINY / 2.0, 0, 0]])
     with pytest.raises(ValueError):
         free_space_channel(a, c, wavelength=0.01)
     d = np.array([[2 * _TINY, 0, 0]])

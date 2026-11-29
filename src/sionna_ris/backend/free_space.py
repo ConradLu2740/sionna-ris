@@ -4,7 +4,7 @@
 
 import numpy as np
 
-from sionna_ris.backend.base import _occluder_masks
+from sionna_ris.backend.base import _occluder_masks, apply_element_factor
 from sionna_ris.channel import RISChannel
 from sionna_ris.geometry import free_space_channel
 
@@ -26,9 +26,10 @@ class FreeSpaceBackend:
                        exponent: float = 1.0,
                        occluders=None) -> np.ndarray:
         """TX endpoints to elements, shape ``[A, N]``, occlusion applied."""
-        h = free_space_channel(np.asarray(tx_points, dtype=np.float64),
-                               panel.element_positions, wavelength,
+        tx_points = np.asarray(tx_points, dtype=np.float64)
+        h = free_space_channel(tx_points, panel.element_positions, wavelength,
                                amplitude=amplitude, exponent=exponent)
+        h = apply_element_factor(h, tx_points, panel.element_positions, panel)
         mask_from, _ = _occluder_masks(tx_points, None,
                                        panel.element_positions, occluders)
         if mask_from is not None:
@@ -43,10 +44,10 @@ class FreeSpaceBackend:
                        exponent: float = 1.0,
                        occluders=None) -> np.ndarray:
         """Elements to RX endpoints, shape ``[N, B]``, occlusion applied."""
-        h = free_space_channel(panel.element_positions,
-                               np.asarray(rx_points, dtype=np.float64),
-                               wavelength, amplitude=amplitude,
-                               exponent=exponent)
+        rx_points = np.asarray(rx_points, dtype=np.float64)
+        h = free_space_channel(panel.element_positions, rx_points, wavelength,
+                               amplitude=amplitude, exponent=exponent)
+        h = apply_element_factor(h, rx_points, panel.element_positions, panel)
         _, mask_to = _occluder_masks(None, rx_points,
                                      panel.element_positions, occluders)
         if mask_to is not None:

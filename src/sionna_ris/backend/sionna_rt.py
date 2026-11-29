@@ -17,7 +17,7 @@ from typing import Sequence
 
 import numpy as np
 
-from sionna_ris.backend.base import _occluder_masks
+from sionna_ris.backend.base import _occluder_masks, apply_element_factor
 from sionna_ris.channel import RISChannel
 from sionna_ris.geometry import free_space_channel
 from sionna_ris.occlusion import Sphere
@@ -147,6 +147,7 @@ class SionnaRTBackend:
         tx_points = np.asarray(tx_points, dtype=np.float64)
         h = free_space_channel(tx_points, panel.element_positions, wavelength,
                                amplitude=amplitude, exponent=exponent)
+        h = apply_element_factor(h, tx_points, panel.element_positions, panel)
         mask_from, _ = _occluder_masks(tx_points, None,
                                        panel.element_positions, occluders,
                                        sphere_mask_fn=self._sphere_mask)
@@ -165,6 +166,7 @@ class SionnaRTBackend:
         rx_points = np.asarray(rx_points, dtype=np.float64)
         h = free_space_channel(panel.element_positions, rx_points, wavelength,
                                amplitude=amplitude, exponent=exponent)
+        h = apply_element_factor(h, rx_points, panel.element_positions, panel)
         _, mask_to = _occluder_masks(None, rx_points,
                                      panel.element_positions, occluders,
                                      sphere_mask_fn=self._sphere_mask)
@@ -199,7 +201,8 @@ class SionnaRTBackend:
                       rx_name: str,
                       max_depth: int = 1,
                       samples_per_src: int = 1,
-                      seed: int = 1) -> dict:
+                      seed: int = 1,
+                      convention: str = "sionna") -> dict:
         """Extract non-RIS path components (LOS and multipath) from sionna.
 
         Args:
@@ -208,16 +211,28 @@ class SionnaRTBackend:
             max_depth: Maximum interaction depth for the PathSolver.
             samples_per_src: Samples per source direction.
             seed: PathSolver seed.
+            convention: ``"sionna"`` returns sionna's raw ``a`` (path
+                amplitude only; the full channel is
+                ``a * exp(-j*2*pi*f*tau)`` with the scene frequency).
+                ``"module"`` converts at the boundary to this module's
+                passband ``e^{+jkd}`` convention, returning
+                ``a * exp(+j*2*pi*f*tau)``, so the two can be summed
+                directly. Amplitude calibration (sionna's field
+                normalization vs the module's amplitude law) remains the
+                caller's job and is a positive real factor.
 
         Returns:
-            Dict with ``a`` (complex, sionna's ``e^{-j2*pi*f*tau}``
-            convention), ``tau`` and ``doppler`` arrays of the selected
-            device pair, each shaped ``[rx_ant, tx_ant, paths]``.
+            Dict with ``a`` (complex), ``tau`` and ``doppler`` arrays of
+            the selected device pair, each shaped ``[rx_ant, tx_ant,
+            paths]``.
 
         Raises:
-            ValueError: If no scene was given at construction, or a device
-                name is not in the scene.
+            ValueError: If no scene was given at construction, a device
+                name is not in the scene, or ``convention`` is unknown.
         """
+        if convention not in ("sionna", "module"):
+            raise ValueError(
+                f"convention must be 'sionna' or 'module', got {convention!r}")
         if self.scene is None:
             raise ValueError("non_ris_paths needs a sionna-rt scene")
         # Imported lazily on purpose: sionna-rt is an optional dependency.
@@ -239,6 +254,13 @@ class SionnaRTBackend:
         a = _select_pair(np.asarray(a_re) + 1j * np.asarray(a_im),
                          rx_idx, tx_idx)
         tau = _select_pair(np.asarray(paths.tau), rx_idx, tx_idx)
+        if convention == "module":
+            # Boundary conversion pinned by the spec (D13): sionna's full
+            # channel is a * exp(-j*2*pi*f*tau); the module's passband
+            # convention is the conjugate phase, a * exp(+j*2*pi*f*tau).
+            # scene.frequency is a drjit scalar; take it to a Python float.
+            freq = float(np.asarray(self.scene.frequency).item())
+            a = a * np.exp(1j * 2.0 * np.pi * freq * tau)
         doppler = _select_pair(np.asarray(paths.doppler), rx_idx, tx_idx)
         return {"a": a, "tau": tau, "doppler": doppler}
 

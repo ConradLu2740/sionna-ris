@@ -60,8 +60,17 @@ the npz, never the reference project.
 | `S_R_raw` | [4096,32] | element-to-ROI link, unmasked |
 | `S_R_masked` | [4096,32] | element-to-ROI link, masked (pipeline口径) |
 | `v_S_R` | [4096,32] | the mask itself |
-| `expected_H_t0` | [4096,12] | composed two-hop, frame 0, panel 0, unmasked |
+| `expected_H_t0` | [4096,12] | composed two-hop, frame 0 (all-zero phases), panel 0, unmasked |
+| `expected_H_t1` | [4096,12] | composed two-hop, frame 1 (first non-zero frame), panel 0, unmasked; pins the phase-sign convention |
 | `cond_feature` | [80] | noiseless frame-0 condition feature |
+
+## Integrity
+
+`sha256(zy_lwd_v1.npz) = e8b7518da6bb4658251c09eb93703a3c4eec0cecd32bc3fbd541565affe12aaf`
+
+Re-running the extractor rewrites the npz (zip timestamps), so the hash
+changes even with identical data; compare it after a deliberate re-extract
+to detect unintended fixture drift.
 
 ## Reproduce
 

@@ -71,3 +71,41 @@ def test_building_blocks_match_composed():
     ch = be.per_element_channels(tx, rx, panel, 0.01)
     assert np.allclose(be.tx_to_elements(tx, panel, 0.01), ch.h_tx)
     assert np.allclose(be.elements_to_rx(rx, panel, 0.01), ch.h_rx)
+
+
+def test_external_mask_shape_mismatch_raises():
+    # Review Focus #5 的使用点：掩码形状和实际端点/阵元数不符必须抛错，
+    # 不许 numpy 静默广播（广播会把该保留的链路也置零）。
+    rng = np.random.default_rng(4)
+    tx = rng.normal(size=(3, 3)); rx = rng.normal(size=(2, 3))
+    panel = PanelSpec(center=[0, 0, 0], normal=[0, 0, 1], layout=(3, 2, 0.2))
+    be = FreeSpaceBackend()
+    wrong_tx = ExternalMaskProvider({"tx": np.ones((1, 6)), "rx": np.ones((6, 2))})
+    with pytest.raises(ValueError):
+        be.tx_to_elements(tx, panel, 0.01, occluders=wrong_tx)
+    wrong_rx = ExternalMaskProvider({"tx": np.ones((3, 6)), "rx": np.ones((6, 5))})
+    with pytest.raises(ValueError):
+        be.elements_to_rx(rx, panel, 0.01, occluders=wrong_rx)
+
+
+def test_element_factor_changes_channel():
+    # element_factor 必须真被消费：方向图改变信道，默认（None）不变
+    tx = np.array([[0.0, 0, 0]])
+    layout = dict(center=[0.5, 1, 0], normal=[0, 1, 0], layout=(2, 1, 1.0))
+    iso = PanelSpec(**layout)
+    # 方向图：只让入射波从 +z 方向来的阵元辐射（向量化调用约定）
+    directional = PanelSpec(
+        **layout,
+        element_factor=lambda k_in, k_out: np.where(k_in[..., 2] > 0, 1.0, 0.0))
+    be = FreeSpaceBackend()
+    h_iso = be.tx_to_elements(tx, iso, 0.01)
+    h_dir = be.tx_to_elements(tx, directional, 0.01)
+    assert not np.allclose(h_iso, h_dir)
+    # 语义钉死：k_in = 端点->阵元 的单位向量。法向 +y 时 e1=-z，
+    # 阵元0 在 z=+0.5（k_in z>0 -> 因子 1），阵元1 在 z=-0.5（因子 0）。
+    assert h_dir[0, 0] != 0 and h_dir[0, 1] == 0
+    # rx 腿同样消费
+    rx = np.array([[1.0, 2, 0]])
+    r_iso = be.elements_to_rx(rx, iso, 0.01)
+    r_dir = be.elements_to_rx(rx, directional, 0.01)
+    assert not np.allclose(r_iso, r_dir)

@@ -54,6 +54,47 @@ class Backend(Protocol):
         ...
 
 
+_MIN_LEG = 1e-9  # mirrored from geometry; legs shorter than this are singular
+
+
+def apply_element_factor(h, from_pts, to_pts, panel):
+    """Multiply a leg's channel by the panel's element factor, if any.
+
+    ``panel.element_factor`` is evaluated once per (endpoint, element)
+    pair with the leg's propagation direction and its reverse:
+    ``k_in = (to - from)/d`` (incident at the element) and
+    ``k_out = (from - to)/d`` (reradiated). The callable must be
+    vectorized: it receives arrays of shape ``[..., 3]`` and returns an
+    array broadcastable to the pair shape.
+
+    Args:
+        h: Leg channel, shape ``[A, B]`` (endpoints by elements).
+        from_pts: Leg start points, shape ``[A, 3]``.
+        to_pts: Leg end points, shape ``[B, 3]``.
+        panel: Panel whose ``element_factor`` is applied; ``None``
+            (isotropic) returns ``h`` unchanged.
+
+    Returns:
+        The factored channel, shape ``[A, B]``.
+
+    Raises:
+        ValueError: If any leg is shorter than 1e-9 m.
+    """
+    if panel.element_factor is None:
+        return h
+    from_pts = np.asarray(from_pts, dtype=np.float64)
+    to_pts = np.asarray(to_pts, dtype=np.float64)
+    diff = to_pts[None, :, :] - from_pts[:, None, :]            # [A,B,3]
+    d = np.linalg.norm(diff, axis=-1)
+    if np.any(d < _MIN_LEG):
+        raise ValueError(
+            f"coincident or near-coincident points: "
+            f"minimum leg {d.min():.3e} m")
+    k_in = diff / d[..., None]
+    factor = np.asarray(panel.element_factor(k_in, -k_in), dtype=np.float64)
+    return h * factor
+
+
 def _occluder_masks(from_pts, to_pts, elements, occluders,
                     sphere_mask_fn=mask_from_spheres):
     """Resolve ``occluders`` to ``(mask_from, mask_to)`` or ``(None, None)``.
@@ -74,5 +115,22 @@ def _occluder_masks(from_pts, to_pts, elements, occluders,
         mask_to = (sphere_mask_fn(to_pts, elements, spheres).T
                    if to_pts is not None else None)
         return mask_from, mask_to
-    # ExternalMaskProvider (or anything exposing tx_mask / rx_mask)
-    return occluders.tx_mask, occluders.rx_mask
+    # ExternalMaskProvider (or anything exposing tx_mask / rx_mask).
+    # Validate against the actual point counts: numpy broadcasting a
+    # mis-shaped mask would silently zero legs that should stay open.
+    mask_from = mask_to = None
+    if from_pts is not None:
+        mask_from = occluders.tx_mask
+        expected = (len(from_pts), len(elements))
+        if mask_from.shape != expected:
+            raise ValueError(
+                f"tx mask shape {mask_from.shape} does not match "
+                f"(endpoints, elements) {expected}")
+    if to_pts is not None:
+        mask_to = occluders.rx_mask
+        expected = (len(elements), len(to_pts))
+        if mask_to.shape != expected:
+            raise ValueError(
+                f"rx mask shape {mask_to.shape} does not match "
+                f"(elements, endpoints) {expected}")
+    return mask_from, mask_to

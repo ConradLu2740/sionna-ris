@@ -42,6 +42,9 @@ class PanelSpec:
         norm = np.linalg.norm(normal)
         if not np.isclose(norm, 1.0):
             raise ValueError(f"normal must be a unit vector, got norm {norm}")
+        # Accept near-unit normals but use the exact unit vector, so the
+        # in-plane axes stay orthogonal and unit-length.
+        normal = normal / norm
         if (layout is None) == (positions is None):
             raise ValueError("exactly one of layout or positions must be given")
         if element_factor is not None and not callable(element_factor):

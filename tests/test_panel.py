@@ -50,3 +50,12 @@ def test_element_factor_must_be_callable_or_none():
     spec = PanelSpec(center=[0, 0, 0], normal=[0, 1, 0], layout=(2, 2, 0.1),
                      element_factor=lambda k_in, k_out: 1.0)
     assert callable(spec.element_factor)
+
+
+def test_non_unit_normal_is_normalized():
+    # 近似单位法向（rtol 1e-5 内）按单位向量使用，阵元位置与精确单位一致
+    p_approx = PanelSpec(center=[0.5, 1, 0], normal=[0, 1.000001, 0],
+                         layout=(2, 2, 1.0))
+    p_exact = PanelSpec(center=[0.5, 1, 0], normal=[0, 1.0, 0],
+                        layout=(2, 2, 1.0))
+    assert np.allclose(p_approx.element_positions, p_exact.element_positions)

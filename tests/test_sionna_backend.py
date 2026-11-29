@@ -89,3 +89,35 @@ def test_non_ris_paths_extracted():
     assert comp["a"].size >= 1
     # LOS 时延 = 5 m / c
     assert np.isclose(comp["tau"].min(), 5.0 / 299_792_458.0, rtol=1e-3)
+
+
+def test_non_ris_paths_module_convention():
+    # Review Focus #4 的边界：sionna 的 a 是纯幅度（LOS 处为实数，
+    # |a|=1/(4πd)），全信道相位在 tau：a·e^{-j2πfτ}。模块约定 e^{+jkd}
+    # 是共轭相位：a·e^{+j2πfτ}。两者幅度差一个正实标定常数。
+    sionna_rt = pytest.importorskip("sionna.rt")
+    from sionna_ris.geometry import free_space_channel
+
+    wavelength = 1.0                       # λ=1 m，相位不卷绕
+    scene = sionna_rt.Scene()
+    scene.frequency = 299_792_458.0 / wavelength
+    scene.tx_array = sionna_rt.PlanarArray(num_rows=1, num_cols=1,
+                                           pattern="iso", polarization="V")
+    scene.rx_array = sionna_rt.PlanarArray(num_rows=1, num_cols=1,
+                                           pattern="iso", polarization="V")
+    scene.add(sionna_rt.Transmitter("tx", position=[0, 0, 0], power_dbm=0))
+    scene.add(sionna_rt.Receiver("rx", position=[0.25, 0, 0]))
+    be = SionnaRTBackend(scene=scene)
+    comp_sionna = be.non_ris_paths("tx", "rx")
+    a_raw = comp_sionna["a"][0, 0, 0]
+    a_module = be.non_ris_paths("tx", "rx", convention="module")["a"][0, 0, 0]
+    h = free_space_channel(np.array([[0.0, 0, 0]]),
+                           np.array([[0.25, 0, 0]]), wavelength)[0, 0]
+    # 幅度：LOS 的 a 为实数，|a| = 1/(4πd) = K·|h|（K=1/(4π) 正实数）
+    assert abs(a_raw.imag) < 1e-6 * abs(a_raw)
+    assert np.isclose(a_raw.real / abs(h), 1.0 / (4.0 * np.pi), rtol=1e-3)
+    # 相位：module 约定 = K·h（共轭边界转换），K 为正实数
+    k = a_module / h
+    assert abs(k.imag) < 1e-4 * abs(k) and k.real > 0
+    with pytest.raises(ValueError):
+        be.non_ris_paths("tx", "rx", convention="bogus")

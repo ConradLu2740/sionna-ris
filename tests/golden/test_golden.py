@@ -97,3 +97,24 @@ def test_apply_composed_channel_matches(golden):
     assert abserr.max() < 1e-6
     print(f"golden H(t0) max rel err = {rel.max():.3e}, "
           f"max abs err = {abserr.max():.3e}")
+
+
+def test_apply_composed_channel_matches_nonzero_frame(golden):
+    # Review Focus #4 的参照边界：帧 0 相位全零，e^{+iφ} 与 e^{-iφ} 不可
+    # 区分；帧 1 是第一个非零帧，钉死相位符号（th = exp(1j*phi)，无共轭，
+    # 与参考管线 data_ch4 的 signal_y_batch 一致）。
+    assert golden["phase_schedule"][0].max() == 0.0
+    assert golden["phase_schedule"][1].max() > 0.0
+    be = FreeSpaceBackend()
+    aps = golden["aps"]; roi = golden["roi_centers"]
+    panel = _panel_from_elements(golden, 0)
+    h_tx = be.tx_to_elements(aps, panel, WAVELENGTH, amplitude=AMPLITUDE)
+    h_rx = be.elements_to_rx(roi, panel, WAVELENGTH, amplitude=AMPLITUDE)
+    sched = PhaseSchedule(golden["phase_schedule"][1][:16][None, :])  # 帧 1
+    H = RISChannel(h_tx, h_rx, WAVELENGTH).apply(sched)
+    exp = golden["expected_H_t1"]
+    abserr = np.abs(H[0] - exp)
+    rel = _rel(H[0], exp)
+    assert rel.max() < GATE and abserr.max() < 1e-6
+    print(f"golden H(t1) max rel err = {rel.max():.3e}, "
+          f"max abs err = {abserr.max():.3e}")

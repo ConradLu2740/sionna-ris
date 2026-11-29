@@ -361,7 +361,7 @@ git commit -s -m "feat(geometry): free-space channel kernel with e^{+jkd}"
 
 **Interfaces:**
 - Consumes: `PhaseSchedule`（Task 3）；`geometry.free_space_channel` 的约定
-- Produces: `RISChannel(h_tx [A,N], h_rx [N,B], wavelength)`；`.apply(schedule) -> [T,B,A]`（`H(t)[b,a] = Σ_n h_rx[n,b] * conj(Φ_n(t)) * h_tx[a,n]`，即 `h_rx^H Φ h_tx`）；`.cir() -> (delays, amps)`，`delays = (d_tx + d_rx)/c >= 0`， amps 为各阵元两跳复增益，约定写入模块文档字符串
+- Produces: `RISChannel(h_tx [A,N], h_rx [N,B], wavelength)`；`.apply(schedule) -> [T,B,A]`（`H(t)[b,a] = Σ_n h_rx[n,b] * Φ_n(t) * h_tx[a,n]`（无共轭；`Φ_n(t) = exp(1j·phi_n(t))`，与参考管线 data_ch4 的 signal_y_batch 一致，由黄金测试帧 1 对拍钉死））；`.cir() -> (delays, amps)`，`delays = (d_tx + d_rx)/c >= 0`， amps 为各阵元两跳复增益，约定写入模块文档字符串
 
 - [ ] **Step 1: 写失败测试 `tests/test_channel.py`**
 

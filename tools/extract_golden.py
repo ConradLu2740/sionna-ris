@@ -64,6 +64,11 @@ def unpack_scene_masks(zy_lwd, scene):
             for k in train_ch4.MASK_KEYS}
 
 
+def _phase_diag(phi, a_r):
+    """(S_R diag(exp(1j*phi)) A_R) without materializing the diagonal."""
+    return np.exp(1j * phi)[:, None] * a_r
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--zy-lwd", default=DEFAULT_ZY_LWD)
@@ -105,10 +110,12 @@ def main():
     # A_R unmasked; S_R masked by v["S_R"].
     S_R_masked = S_R_raw * masks["S_R"]
 
-    # Composed two-hop channel at frame 0, panel 0 (first 16 elements),
-    # UNMASKED composition: (S_R_raw diag(Phi(t0)) A_R_raw).
-    phi_t0 = np.exp(1j * schedule[0, :16])
-    H_t0 = S_R_raw[:, :16] @ (phi_t0[:, None] * A_R_raw[:16])   # [4096,12]
+    # Composed two-hop channel, panel 0 (first 16 elements), UNMASKED
+    # composition: (S_R_raw diag(Phi(t)) A_R_raw). Frame 0 is all-zero
+    # phases (the convention's default frame); frame 1 is the first
+    # non-zero frame and pins the phase-sign convention.
+    H_t0 = S_R_raw[:, :16] @ _phase_diag(schedule[0, :16], A_R_raw[:16])
+    H_t1 = S_R_raw[:, :16] @ _phase_diag(schedule[1, :16], A_R_raw[:16])
 
     # --- reference condition feature at frame 0 (cross-check) ----------
     X = (torch.ones(12, 1, dtype=torch.complex64) / 4.0 * G_OLD)
@@ -163,6 +170,7 @@ def main():
         v_S_A=masks["S_A"].astype(np.float64),
         v_R_S=masks["R_S"].astype(np.float64),
         expected_H_t0=H_t0,
+        expected_H_t1=H_t1,
         cond_feature=cond_frame0,
     )
     print(f"[extract] wrote {args.out}")

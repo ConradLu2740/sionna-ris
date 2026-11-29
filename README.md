@@ -32,7 +32,9 @@ PhaseSchedule┘        (h_tx [A,N], h_rx [N,B])                    [T,B,A]
 ```
 
 - `PanelSpec`: rectangular layout (nx × ny, spacing) or explicit element
-  positions; deterministic in-plane axes from the normal.
+  positions; deterministic in-plane axes from the normal; optional
+  per-element reradiation factor (vectorized callable over
+  `(k_in, k_out)` direction pairs, isotropic by default).
 - `PhaseSchedule`: `[T, N]` phase table (radians or complex); a plain
   sequence over configurations, so a future continuous-time source needs
   no kernel change.
@@ -93,7 +95,15 @@ pylint --rcfile=pylintrc src/   # 10.00/10
 ## Status / 状态
 
 v1: per-element channels, frame-level schedules, two backends, golden
-benchmark. Not in v1: phase optimization, RIS-RIS multi-bounce,
+benchmark (including a non-zero-frame phase-sign check), boundary
+convention conversion (`non_ris_paths(convention="module")`).
+
+v1.1 (deferred, see the spec's v2.1 notes): mesh occluders (walls,
+furniture) and the `build_scene` scene helper. v1 occludes against
+spherical occluders or externally supplied masks; an application needing
+wall occlusion implements the provider protocol (a ~20-line function).
+
+Not in v1: phase optimization, RIS-RIS multi-bounce,
 transmission-type RIS, mobility, continuous-time schedules (the seam
 exists).
 

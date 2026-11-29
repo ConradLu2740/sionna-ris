@@ -65,8 +65,9 @@ H = backend.per_element_channels(aps, roi, panel, 0.01).apply(schedule)
 # H[t, b, a]: end-to-end channel for configuration t
 ```
 
-二次开发（自定义后端、遮挡 provider、阵元方向图、连续时间相位源）见
-[docs/extending.md](docs/extending.md)。
+使用手册（安装、上手、常见任务、注意事项、API 速查）见
+[docs/usage.md](docs/usage.md)；二次开发（自定义后端、遮挡 provider、阵元方向图、
+连续时间相位源）见 [docs/extending.md](docs/extending.md)。
 
 ## Golden benchmark / 黄金基准
 
@@ -101,9 +102,10 @@ check), boundary convention conversion
 (`non_ris_paths(convention="module")`); mesh occluders (walls and
 furniture as mitsuba dicts or files, `SionnaRTBackend` only) and the
 scene helpers (`add_ris_panel`, `build_scene`; the panel enters the
-scene as an occluder, never a tracked reflector); the extension guide
-(`docs/extending.md`) and the phase-optimization example with pinned
-regression numbers (`examples/phase_optimization.py`).
+scene as an occluder, never a tracked reflector); the usage manual
+(`docs/usage.md`), the extension guide (`docs/extending.md`) and the
+phase-optimization example with pinned regression numbers
+(`examples/phase_optimization.py`).
 
 Not in the module: phase optimization (app layer; the example shows the
 pattern), RIS-RIS multi-bounce, transmission-type RIS, mobility,

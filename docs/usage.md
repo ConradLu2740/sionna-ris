@@ -1,0 +1,259 @@
+# 使用文档（usage）
+
+> sionna-ris v0.2.0。安装、上手、常见任务、注意事项与 API 速查。
+> 二次开发（自定义后端、遮挡 provider、阵元方向图、连续时间相位源）见
+> [extending.md](extending.md)；设计动机与架构见 README。
+
+## 这个模块给你什么
+
+1. **逐阵元两跳 RIS 信道**。TX 到每个阵元、每个阵元到 RX，模块自己算几何与
+   幅度律，输出积木 `h_tx [A, N]` 与 `h_rx [N, B]`。阵元级精度，近场正确，
+   不要求远场近似。
+2. **帧级相位调度**。相位表 `[T, N]` 随意更换，几何只算一次；连续时间相位源
+   实现同一接口即可接入，内核不动。
+3. **两个后端与黄金基准**。`FreeSpaceBackend` 纯 numpy（球遮挡体或外部掩码）；
+   `SionnaRTBackend` 用 mitsuba 光线追踪判定遮挡（球 + mesh 墙），并抽取非
+   RIS 多径分量。模块输出与论文参考管线对拍：链路矩阵相对误差 5.4e-08，
+   80 维条件特征 1.1e-05（门 1e-4）。
+
+## 安装
+
+```bash
+pip install -e .                 # 核心：只依赖 numpy
+pip install -e '.[sionna]'       # sionna-rt 后端：mitsuba + sionna-rt（CUDA 或 LLVM）
+pip install -e '.[test]'         # 测试工具：pytest + pylint
+```
+
+Python 3.11+。sionna 后端需要可用的 drjit 后端（CUDA GPU 或 LLVM）；没装也能
+用核心，相关测试自动跳过。
+
+## 5 分钟上手
+
+```python
+import numpy as np
+from sionna_ris import PanelSpec, PhaseSchedule
+from sionna_ris.backend import FreeSpaceBackend
+
+panel = PanelSpec(center=[1.0, 2.0, 1.5], normal=[0, 1, 0],
+                  layout=(4, 4, 0.1))        # 16 个阵元，间距 0.1 m
+aps = np.random.default_rng(0).normal(size=(12, 3))   # 12 个 AP 天线
+roi = np.random.default_rng(1).normal(size=(4096, 3)) # 4096 个目标点
+
+backend = FreeSpaceBackend()
+channel = backend.per_element_channels(aps, roi, panel, 0.01)
+schedule = PhaseSchedule(np.zeros((8, 16)))  # 8 帧，每帧 16 个相位（弧度）
+H = channel.apply(schedule)
+print(H.shape)                               # (8, 4096, 12) = (T, B, A)
+```
+
+`H[t, b, a]` 是第 `t` 个相位配置下 AP `a` 到目标点 `b` 的端到端信道。几何只算
+一次，换相位表不重算几何：
+
+```python
+rng = np.random.default_rng(7)
+new_schedule = PhaseSchedule(rng.uniform(-np.pi, np.pi, size=(8, 16)))
+H2 = channel.apply(new_schedule)            # 同一 channel，零几何重算
+print(np.abs(H2 - H).max())                 # 相位换了，H 随之改变
+```
+
+## 核心概念
+
+| 概念 | 一句话 |
+|---|---|
+| `PanelSpec` | 一块面板：中心 + 法向 + 排布（或显式阵元位置），可选阵元方向图 |
+| `PhaseSchedule` | `[T, N]` 相位表，弧度（实数）或复数因子 |
+| `RISChannel` | 一对积木 `h_tx [A, N]` / `h_rx [N, B]`，加 `apply` / `cir` |
+| `apply` | `H[t, b, a] = Σ_n h_rx[n, b] · Φ[t, n] · h_tx[a, n]` |
+| `occluders` | `Sphere` 序列、`ExternalMaskProvider` 或 `Mesh`（仅 sionna 后端） |
+
+「几何追一次、相位调度随便换」是整个模块的结构：`per_element_channels` 只依
+赖几何，`apply` 只依赖相位表，两者互不缓存。
+
+## 常见任务
+
+### 任务 1：只要积木，自己组合
+
+`apply` 只是一种聚合。要拼高阶路径（如论文的四跳项），直接拿积木做矩阵乘：
+
+```python
+h_tx, h_rx = channel.h_tx, channel.h_rx   # [A, N] / [N, B]
+print(h_tx.shape, h_rx.shape)             # (12, 16) (16, 4096)
+single = np.einsum("nb,tn,an->tba", h_rx,
+                   schedule.as_complex(), h_tx)   # 与 apply 等价
+print(np.abs(single - H).max())                  # 0.0
+```
+
+### 任务 2：遮挡
+
+球遮挡体（点到线段距离判据）：
+
+```python
+from sionna_ris import Sphere
+
+occluders = [Sphere(center=[0.5, 1.0, 0.75], radius=1.2)]  # 挡在 AP 与面板之间
+ch_occ = backend.per_element_channels(aps, roi, panel, 0.01,
+                                      occluders=occluders)
+blocked = (ch_occ.h_tx == 0).sum()       # 被挡死的 TX 腿数（共 12 x 16 = 192 条）
+print("blocked TX legs:", blocked)
+```
+
+自己的遮挡引擎（游戏引擎、另一套射线追踪、解析式）：算好掩码喂进来。tx 掩码
+`[A, N]`，rx 掩码 `[N, B]`，1.0 开、0.0 挡：
+
+```python
+from sionna_ris import ExternalMaskProvider
+
+tx_mask = np.ones((12, 16))
+tx_mask[:, :4] = 0.0                        # 前 4 个阵元的 TX 腿全挡
+rx_mask = np.ones((16, 4096))
+masks = ExternalMaskProvider({"tx": tx_mask, "rx": rx_mask})
+ch_ext = backend.per_element_channels(aps, roi, panel, 0.01,
+                                      occluders=masks)
+print((ch_ext.h_tx == 0).sum())             # 48 = 12 AP x 4 阵元
+```
+
+墙和家具（mesh 遮挡体，仅 sionna 后端，mitsuba 可加载的 dict 或文件路径）：
+
+```python
+import mitsuba as mi
+from sionna_ris import Mesh, build_scene
+from sionna_ris.backend import SionnaRTBackend
+
+scene = build_scene([panel], frequency=2.9979e10)   # 面板作为遮挡体入场景
+wall = Mesh({                                        # 一堵 y=0.5 的薄墙
+    "type": "cube",
+    "to_world": mi.ScalarTransform4f.translate([0.0, 0.5, 1.5])
+                @ mi.ScalarTransform4f.scale([2.0, 0.05, 1.5]),
+})
+be_rt = SionnaRTBackend(scene)
+tx1 = np.array([[-3.5, 4.0, 0.0]])
+rx_front = np.array([[2.0, 1.25, 0.0]])     # 墙前
+rx_behind = np.array([[2.0, -0.25, 0.0]])   # 墙后
+for name, rx in [("front", rx_front), ("behind", rx_behind)]:
+    ch = be_rt.per_element_channels(tx1, rx, panel, 0.01, occluders=[wall])
+    H1 = ch.apply(PhaseSchedule(np.zeros((1, 16))))
+    print(name, "|H| =", round(abs(H1[0, 0, 0]), 6))
+# front |H| = 0.312867 / behind |H| = 0.0（16 条腿全被墙挡死）
+```
+
+### 任务 3：相位调度
+
+帧级弧度表、复数因子、连续时间源都走 `PhaseSchedule` 接口；接自己的优化器
+时，把优化出的相位包成表喂给 `apply`。共轭匹配（连续最优）最小示例：
+
+```python
+def conjugate_gain(ch):
+    """对单 TX 单 RX 做共轭匹配，返回 (零相位|H|, 共轭|H|)。"""
+    n = ch.h_tx.shape[1]
+    zero = ch.apply(PhaseSchedule(np.zeros((1, n))))[0, 0, 0]
+    phase = -np.angle(ch.h_tx[0] * ch.h_rx[:, 0])
+    conj = ch.apply(PhaseSchedule(phase[None, :]))[0, 0, 0]
+    return abs(zero), abs(conj)
+
+z, c = conjugate_gain(channel)
+print(f"zero {z:.6f} -> conjugate {c:.6f} ({20 * np.log10(c / z):+.2f} dB)")
+```
+
+四种相位策略的完整对比（零相位/随机/共轭/2-bit 量化）见
+`examples/phase_optimization.py`，数字已钉成回归测试。
+
+### 任务 4：CIR 与非 RIS 分量
+
+`cir()` 返回相位无关的抽头（时延 + 幅度）；施加相位后的 CIR 自己乘 `Φ[t, n]`：
+
+```python
+delays, amps = channel.cir()                # 各 [A, B, N]，时延零点 = TX 发射
+phi = schedule.as_complex()                 # [T, N]
+taps = amps[None, :, :, :] * phi[:, None, None, :]   # [T, A, B, N]
+print(delays.shape, taps.shape)
+```
+
+非 RIS 分量（LOS 与多径）从 sionna 场景抽，`convention="module"` 在边界转成
+模块的 `e^{+jkd}` 约定，可直接与模块输出相加：
+
+```python
+import sionna.rt
+from sionna.rt import Receiver, Transmitter
+
+scene.tx_array = sionna.rt.PlanarArray(num_rows=1, num_cols=1,
+                                       pattern="iso", polarization="V")
+scene.rx_array = sionna.rt.PlanarArray(num_rows=1, num_cols=1,
+                                       pattern="iso", polarization="V")
+scene.add(Transmitter("tx", position=[-3.5, 4.0, 0.0], power_dbm=0))
+scene.add(Receiver("rx", position=[2.0, 1.25, 0.0]))
+paths = be_rt.non_ris_paths("tx", "rx", convention="module")
+print(paths["a"].shape, paths["tau"].shape)  # (1, 1, paths) (paths,)
+```
+
+场景里的完整接线（面板入场景、球遮挡、apply、非 RIS 分量）见
+`examples/sionna_scene_demo.py`。
+
+### 任务 5：动态目标追踪
+
+目标每动一帧，重算一次信道并换一个相位表。内核无状态无缓存，逐帧重算直接
+成立：
+
+```python
+frames = [np.array([[2.0, 1.25, 0.0]]),      # 墙前
+          np.array([[2.0, -0.25, 0.0]])]     # 墙后
+for t, rx in enumerate(frames):
+    ch = be_rt.per_element_channels(tx1, rx, panel, 0.01, occluders=[wall])
+    z, c = conjugate_gain(ch)
+    print(f"frame {t}: zero |H|={z:.6f}, conjugate |H|={c:.6f}")
+# frame 0: 0.312867 / 1.593034；frame 1: 0.0 / 0.0（完全遮挡）
+```
+
+### 任务 6：自定义
+
+自定义后端、遮挡 provider、阵元方向图、连续时间相位源，四个接缝各带最小示例
+与测试，见 [extending.md](extending.md)。
+
+## 注意事项
+
+- 复数约定 `e^{+jkd}` 由黄金基准钉死，应用层不要翻相位符号；sionna 的值先过
+  `non_ris_paths(convention="module")` 边界转换再与模块输出相加。
+- `cir()` 的抽头不含相位调度，施加相位后的 CIR 由用户乘 `Φ[t, n]`。
+- `Mesh` 只在 sionna 后端可用；自由空间后端喂 `Mesh` 会抛错并指向
+  `SionnaRTBackend` 或 `ExternalMaskProvider`。
+- 面板进 sionna 场景只当遮挡体，不当被追踪的反射面；模块的遮挡判定走显式
+  `occluders` 参数，与场景里有什么物体无关。
+- 两端点距离小于 1e-9 m 会抛 `ValueError`（自由空间定律在该处奇异）。
+- 掩码形状与端点/阵元数不符会抛 `ValueError`，不会静默置零。
+- 球遮挡判据是「球心到线段距离 < 半径」；端点本身落在球内时与「点到直线 +
+  投影在内」的口径结论不同，自建球遮挡体时知道这一条即可。
+
+## API 速查
+
+公开导出：`from sionna_ris import PanelSpec, PhaseSchedule, RISChannel,
+free_space_channel, FreeSpaceBackend, SionnaRTBackend, Sphere, Mesh,
+ExternalMaskProvider, mask_from_spheres, add_ris_panel, build_scene`
+
+| 入口 | 签名要点 | 返回 |
+|---|---|---|
+| `PanelSpec(center, normal, layout= 或 positions=, element_factor=None)` | 排布 `(nx, ny, spacing)` 或显式 `[N, 3]` | 面板几何 |
+| `PhaseSchedule(phases)` | `[T, N]` 弧度或复数 | 相位配置序列 |
+| `free_space_channel(from_pts, to_pts, wavelength, amplitude=1.0, exponent=1.0)` | `e^{+jkd}` 幅度律 | `[A, B]` |
+| `Backend.tx_to_elements(tx_points, panel, wavelength, ..., occluders=None)` | 幅度律参数可调 | `[A, N]` |
+| `Backend.elements_to_rx(rx_points, panel, wavelength, ..., occluders=None)` | 同上 | `[N, B]` |
+| `Backend.per_element_channels(tx_points, rx_points, panel, wavelength, ...)` | 两条腿一把 | `RISChannel` |
+| `RISChannel.apply(schedule)` | `N` 须与阵元数一致 | `[T, B, A]` |
+| `RISChannel.cir()` | 需构造时带三个点集 | `(delays, amps)` 各 `[A, B, N]` |
+| `Sphere(center, radius)` / `Mesh(source)` / `ExternalMaskProvider({"tx", "rx"})` | 遮挡体三形态 | 遮挡输入 |
+| `add_ris_panel(scene, panel, name="ris", thickness=0.01)` | 面板作遮挡体入场景 | `SceneObject` |
+| `build_scene(panels, frequency)` | 建场景 + 设频率 + 加面板 | sionna-rt `Scene` |
+| `SionnaRTBackend(scene).non_ris_paths(tx_name, rx_name, convention="module")` | 非 RIS 分量 | `{"a", "tau", "doppler"}` |
+
+## 示例与验证
+
+| 文件 | 内容 | 关键数字 |
+|---|---|---|
+| `examples/zy_lwd_adapter.py` | 论文管线换源 | 80 维条件 rel 1.1e-05 |
+| `examples/phase_optimization.py` | 四种相位策略对比 | 共轭 +14.14 dB，2-bit 代价 0.79 dB |
+| `examples/sionna_scene_demo.py` | sionna 场景端到端 | LOS 时延 24.284 ns = 7.28 m / c |
+
+黄金基准：`tests/golden/`（夹具 + `PROVENANCE.md` 的 sha256）。本地验证：
+
+```bash
+pytest tests/ -v                  # 77 个测试
+pylint --rcfile=pylintrc src/     # 10.00/10
+```

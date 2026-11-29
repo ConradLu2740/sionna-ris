@@ -54,22 +54,23 @@ class Backend(Protocol):
         ...
 
 
-def _occluder_masks(from_pts, to_pts, elements, occluders):
+def _occluder_masks(from_pts, to_pts, elements, occluders,
+                    sphere_mask_fn=mask_from_spheres):
     """Resolve ``occluders`` to ``(mask_from, mask_to)`` or ``(None, None)``.
 
-    ``occluders`` is either a sequence of :class:`Sphere` (masked with the
-    point-to-segment criterion per leg) or an
-    :class:`ExternalMaskProvider` (precomputed per-leg masks). Either
-    endpoint may be ``None`` when only one leg is needed; that leg's mask
-    is then ``None``.
+    ``occluders`` is either a sequence of :class:`Sphere` (masked through
+    ``sphere_mask_fn`` per leg, so a backend can swap the numpy criterion
+    for ray tracing) or an :class:`ExternalMaskProvider` (precomputed
+    per-leg masks). Either endpoint may be ``None`` when only one leg is
+    needed; that leg's mask is then ``None``.
     """
     if occluders is None:
         return None, None
     if isinstance(occluders, Sequence) and not isinstance(occluders, (str, bytes)):
         spheres = list(occluders)
-        mask_from = (mask_from_spheres(from_pts, elements, spheres)
+        mask_from = (sphere_mask_fn(from_pts, elements, spheres)
                      if from_pts is not None else None)
-        mask_to = (mask_from_spheres(to_pts, elements, spheres).T
+        mask_to = (sphere_mask_fn(to_pts, elements, spheres).T
                    if to_pts is not None else None)
         return mask_from, mask_to
     # ExternalMaskProvider (or anything exposing tx_mask / rx_mask)

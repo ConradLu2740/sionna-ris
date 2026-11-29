@@ -18,9 +18,12 @@ from sionna_ris.backend.sionna_rt import SionnaRTBackend
 from sionna_ris.occlusion import Sphere
 from sionna_ris.panel import PanelSpec
 
-try:  # CUDA when available (sionna-rt needs it); scalar otherwise
+try:  # CUDA when available (sionna-rt needs it); scalar otherwise.
+    # A CUDA-enabled mitsuba build raises RuntimeError when no GPU is
+    # present and ImportError when the CUDA backend cannot initialize at
+    # all (e.g. a Linux CI runner); both fall back to the scalar variant.
     mi.set_variant("cuda_ad_mono_polarized")
-except RuntimeError:
+except (RuntimeError, ImportError):
     mi.set_variant("scalar_rgb")
 
 

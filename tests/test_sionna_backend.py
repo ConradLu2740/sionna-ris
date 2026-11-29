@@ -11,7 +11,7 @@ extra) and is skipped without it.
 import numpy as np
 import pytest
 
-import mitsuba as mi
+mi = pytest.importorskip("mitsuba")
 
 from sionna_ris.backend.free_space import FreeSpaceBackend
 from sionna_ris.backend.sionna_rt import SionnaRTBackend

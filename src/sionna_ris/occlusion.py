@@ -18,7 +18,8 @@ class Sphere:
     def __init__(self, center: Sequence[float], radius: float):
         self.center = np.asarray(center, dtype=np.float64)
         if self.center.shape != (3,):
-            raise ValueError(f"center must have shape (3,), got {self.center.shape}")
+            raise ValueError(
+                f"center must have shape (3,), got {self.center.shape}")
         if radius <= 0:
             raise ValueError(f"radius must be positive, got {radius}")
         self.radius = float(radius)
@@ -85,7 +86,8 @@ class ExternalMaskProvider:
     def __init__(self, masks: dict):
         if set(masks) != {"tx", "rx"}:
             raise ValueError(
-                f"masks must have exactly keys 'tx' and 'rx', got {sorted(masks)}")
+                f"masks must have exactly keys 'tx' and 'rx', "
+                f"got {sorted(masks)}")
         tx = np.asarray(masks["tx"], dtype=np.float64)
         rx = np.asarray(masks["rx"], dtype=np.float64)
         if tx.ndim != 2 or rx.ndim != 2:

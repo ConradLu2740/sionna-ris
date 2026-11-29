@@ -37,7 +37,8 @@ def free_space_channel(from_pts: np.ndarray,
     from_pts = np.asarray(from_pts, dtype=np.float64)
     to_pts = np.asarray(to_pts, dtype=np.float64)
     if from_pts.ndim != 2 or from_pts.shape[1] != 3:
-        raise ValueError(f"from_pts must have shape [A,3], got {from_pts.shape}")
+        raise ValueError(
+            f"from_pts must have shape [A,3], got {from_pts.shape}")
     if to_pts.ndim != 2 or to_pts.shape[1] != 3:
         raise ValueError(f"to_pts must have shape [B,3], got {to_pts.shape}")
     if wavelength <= 0:
@@ -47,6 +48,7 @@ def free_space_channel(from_pts: np.ndarray,
     d = np.linalg.norm(diff, axis=-1)
     if np.any(d < _MIN_LEG):
         raise ValueError(
-            f"coincident or near-coincident points: minimum leg {d.min():.3e} m "
+            f"coincident or near-coincident points: "
+            f"minimum leg {d.min():.3e} m "
             f"< {_MIN_LEG:.0e} m; the free-space law is singular there")
     return amplitude * np.exp(1j * 2.0 * np.pi * d / wavelength) / d ** exponent

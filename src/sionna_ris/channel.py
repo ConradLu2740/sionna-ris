@@ -51,7 +51,8 @@ class RISChannel:
             raise ValueError("h_tx and h_rx must be 2-D")
         if h_tx.shape[1] != h_rx.shape[0]:
             raise ValueError(
-                f"element dimension mismatch: h_tx {h_tx.shape} vs h_rx {h_rx.shape}")
+                f"element dimension mismatch: "
+                f"h_tx {h_tx.shape} vs h_rx {h_rx.shape}")
         if wavelength <= 0:
             raise ValueError(f"wavelength must be positive, got {wavelength}")
         self.h_tx = h_tx
@@ -109,9 +110,13 @@ class RISChannel:
                 "cir() requires tx_points, element_points and rx_points; "
                 "construct RISChannel with them")
         d_tx = np.linalg.norm(self.tx_points[:, None, :]
-                              - self.element_points[None, :, :], axis=-1)  # [A,N]
+                              - self.element_points[None, :, :],
+                              axis=-1)                            # [A,N]
         d_rx = np.linalg.norm(self.element_points[:, None, :]
-                              - self.rx_points[None, :, :], axis=-1)       # [N,B]
-        delays = (d_tx[:, None, :] + d_rx[None, :, :]) / C                 # [A,B,N]
-        amps = self.h_tx[:, None, :] * self.h_rx.T[None, :, :]             # [A,B,N]
+                              - self.rx_points[None, :, :],
+                              axis=-1)                            # [N,B]
+        delays = (d_tx[:, None, :]
+                  + d_rx[None, :, :]) / C                        # [A,B,N]
+        amps = (self.h_tx[:, None, :]
+                * self.h_rx.T[None, :, :])                       # [A,B,N]
         return delays, amps

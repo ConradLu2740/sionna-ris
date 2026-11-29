@@ -4,7 +4,7 @@
 
 import numpy as np
 
-from sionna_ris.backend.base import Backend, _occluder_masks
+from sionna_ris.backend.base import _occluder_masks
 from sionna_ris.channel import RISChannel
 from sionna_ris.geometry import free_space_channel
 
@@ -45,7 +45,8 @@ class FreeSpaceBackend:
         """Elements to RX endpoints, shape ``[N, B]``, occlusion applied."""
         h = free_space_channel(panel.element_positions,
                                np.asarray(rx_points, dtype=np.float64),
-                               wavelength, amplitude=amplitude, exponent=exponent)
+                               wavelength, amplitude=amplitude,
+                               exponent=exponent)
         _, mask_to = _occluder_masks(None, rx_points,
                                      panel.element_positions, occluders)
         if mask_to is not None:

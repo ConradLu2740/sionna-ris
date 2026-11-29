@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install (core + test tools)
+        run: pip install -e '.[test]'
+      - name: Pytest
+        run: pytest tests/ -v
+      - name: Pylint (gate: 10.00/10)
+        run: pylint --rcfile=pylintrc src/
+
+  test-sionna:
+    # The sionna extra needs a working drjit backend (CUDA or LLVM);
+    # this job is best-effort and does not gate.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install with sionna extra
+        run: pip install -e '.[test,sionna]'
+      - name: Pytest (sionna backend)
+        run: pytest tests/test_sionna_backend.py -v

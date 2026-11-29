@@ -8,7 +8,7 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 
 from sionna_ris.channel import RISChannel
-from sionna_ris.occlusion import Sphere, mask_from_spheres
+from sionna_ris.occlusion import mask_from_spheres
 from sionna_ris.panel import PanelSpec
 
 
@@ -66,7 +66,8 @@ def _occluder_masks(from_pts, to_pts, elements, occluders,
     """
     if occluders is None:
         return None, None
-    if isinstance(occluders, Sequence) and not isinstance(occluders, (str, bytes)):
+    if isinstance(occluders, Sequence) \
+            and not isinstance(occluders, (str, bytes)):
         spheres = list(occluders)
         mask_from = (sphere_mask_fn(from_pts, elements, spheres)
                      if from_pts is not None else None)

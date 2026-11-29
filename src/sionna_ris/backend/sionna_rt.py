@@ -17,7 +17,7 @@ from typing import Sequence
 
 import numpy as np
 
-from sionna_ris.backend.base import Backend, _occluder_masks
+from sionna_ris.backend.base import _occluder_masks
 from sionna_ris.channel import RISChannel
 from sionna_ris.geometry import free_space_channel
 from sionna_ris.occlusion import Sphere
@@ -27,6 +27,9 @@ C = 299_792_458.0  # speed of light [m/s]
 
 def _import_mitsuba():
     """Import mitsuba with an actionable error when it is missing."""
+    # Imported lazily on purpose: mitsuba is an optional dependency (the
+    # sionna extra), and importing this module must not require it.
+    # pylint: disable=import-outside-toplevel
     try:
         import mitsuba as mi
     except ImportError as exc:
@@ -34,6 +37,19 @@ def _import_mitsuba():
             "SionnaRTBackend needs mitsuba; install the sionna extra "
             "(pip install 'sionna-ris[sionna]')") from exc
     return mi
+
+
+def _select_pair(arr: np.ndarray, rx_idx: int, tx_idx: int) -> np.ndarray:
+    """Select one device pair from a ``Paths`` array.
+
+    ``a`` is 5-D ``[rx, rx_ant, tx, tx_ant, paths]``; ``tau`` and
+    ``doppler`` are 3-D ``[rx, tx, paths]``.
+    """
+    if arr.ndim == 5:
+        return arr[rx_idx, :, tx_idx, :, :]
+    if arr.ndim == 3:
+        return arr[rx_idx, tx_idx, :]
+    raise ValueError(f"unexpected Paths array rank {arr.ndim}")
 
 
 class RayTestProvider:
@@ -195,14 +211,22 @@ class SionnaRTBackend:
 
         Returns:
             Dict with ``a`` (complex, sionna's ``e^{-j2*pi*f*tau}``
-            convention), ``tau`` and ``doppler`` arrays from ``Paths``.
+            convention), ``tau`` and ``doppler`` arrays of the selected
+            device pair, each shaped ``[rx_ant, tx_ant, paths]``.
 
         Raises:
-            ValueError: If no scene was given at construction.
+            ValueError: If no scene was given at construction, or a device
+                name is not in the scene.
         """
         if self.scene is None:
             raise ValueError("non_ris_paths needs a sionna-rt scene")
+        # Imported lazily on purpose: sionna-rt is an optional dependency.
+        # pylint: disable=import-outside-toplevel
         from sionna.rt import PathSolver
+        tx_idx = self._device_index(self.scene.transmitters, tx_name,
+                                    "transmitter")
+        rx_idx = self._device_index(self.scene.receivers, rx_name,
+                                    "receiver")
         solver = PathSolver()
         paths = solver(self.scene, max_depth=max_depth,
                        samples_per_src=samples_per_src, los=True,
@@ -210,8 +234,27 @@ class SionnaRTBackend:
                        diffuse_reflection=False, refraction=False,
                        diffraction=False, seed=seed)
         a_re, a_im = paths.a
-        return {
-            "a": np.asarray(a_re) + 1j * np.asarray(a_im),
-            "tau": np.asarray(paths.tau),
-            "doppler": np.asarray(paths.doppler),
-        }
+        # ``a`` is 5-D [rx, rx_ant, tx, tx_ant, paths]; ``tau``/``doppler``
+        # are 3-D [rx, tx, paths]. Select the requested device pair.
+        a = _select_pair(np.asarray(a_re) + 1j * np.asarray(a_im),
+                         rx_idx, tx_idx)
+        tau = _select_pair(np.asarray(paths.tau), rx_idx, tx_idx)
+        doppler = _select_pair(np.asarray(paths.doppler), rx_idx, tx_idx)
+        return {"a": a, "tau": tau, "doppler": doppler}
+
+    @staticmethod
+    def _device_index(devices, name, kind):
+        """Index of a named device within the scene's device collection.
+
+        ``Scene.transmitters`` / ``Scene.receivers`` are ordered mappings
+        from name to device, and the PathSolver's output axes follow that
+        order.
+        """
+        if isinstance(devices, dict):
+            if name not in devices:
+                raise ValueError(f"{kind} '{name}' not found in scene")
+            return list(devices).index(name)
+        for i, device in enumerate(devices):
+            if device.name == name:
+                return i
+        raise ValueError(f"{kind} '{name}' not found in scene")

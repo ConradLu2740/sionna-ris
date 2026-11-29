@@ -53,15 +53,18 @@ class PanelSpec:
 
         if positions is not None:
             positions = np.asarray(positions, dtype=np.float64)
-            if positions.ndim != 2 or positions.shape[1] != 3 or positions.shape[0] < 1:
+            if (positions.ndim != 2 or positions.shape[1] != 3
+                    or positions.shape[0] < 1):
                 raise ValueError(
-                    f"positions must have shape [N,3] with N>=1, got {positions.shape}")
+                    f"positions must have shape [N,3] with N>=1, "
+                    f"got {positions.shape}")
             self._element_positions = positions
             self.layout = None
         else:
             nx, ny, spacing = layout
             if int(nx) != nx or int(ny) != ny or nx < 1 or ny < 1:
-                raise ValueError(f"layout counts must be positive integers, got {layout}")
+                raise ValueError(
+                    f"layout counts must be positive integers, got {layout}")
             if spacing <= 0:
                 raise ValueError(f"spacing must be positive, got {spacing}")
             self.layout = (int(nx), int(ny), float(spacing))

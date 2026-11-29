@@ -22,14 +22,17 @@ class PhaseSchedule:
     def __init__(self, phases: np.ndarray):
         phases = np.asarray(phases)
         if phases.ndim != 2:
-            raise ValueError(f"phases must be 2-D [T,N], got shape {phases.shape}")
+            raise ValueError(
+                f"phases must be 2-D [T,N], got shape {phases.shape}")
         if phases.shape[0] < 1 or phases.shape[1] < 1:
-            raise ValueError(f"phases must be non-empty [T,N], got shape {phases.shape}")
+            raise ValueError(
+                f"phases must be non-empty [T,N], got shape {phases.shape}")
         if np.iscomplexobj(phases):
             self._complex = phases.astype(np.complex128)
         else:
             if not np.issubdtype(phases.dtype, np.number):
-                raise ValueError(f"phases must be numeric, got dtype {phases.dtype}")
+                raise ValueError(
+                    f"phases must be numeric, got dtype {phases.dtype}")
             self._complex = np.exp(1j * phases.astype(np.float64))
 
     def as_complex(self) -> np.ndarray:

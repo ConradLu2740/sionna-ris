@@ -48,3 +48,18 @@ def test_symmetry_of_distance():
     a = rng.normal(size=(5, 3)); b = rng.normal(size=(4, 3))
     h = free_space_channel(a, b, wavelength=0.01)
     assert np.allclose(abs(h), abs(free_space_channel(b, a, wavelength=0.01)).T)
+
+
+def test_amplitude_must_be_positive():
+    # Issue #8：amplitude=0 会静默给出全零通道，必须拒绝并回显取值
+    a = np.array([[0.0, 0, 0]]); b = np.array([[2.0, 0, 0]])
+    with pytest.raises(ValueError, match="amplitude must be positive, got 0.0"):
+        free_space_channel(a, b, wavelength=1.0, amplitude=0.0)
+
+
+def test_exponent_must_be_positive():
+    # Issue #8：负 exponent 会让远处路径反向放大，必须拒绝并回显取值
+    a = np.array([[0.0, 0, 0]]); b = np.array([[2.0, 0, 0]])
+    with pytest.raises(ValueError,
+                       match="exponent must be positive, got -1.0"):
+        free_space_channel(a, b, wavelength=1.0, exponent=-1.0)

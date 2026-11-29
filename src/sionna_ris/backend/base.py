@@ -3,6 +3,7 @@
 """Backend protocol for per-element RIS channels."""
 
 from collections.abc import Sequence
+from inspect import signature
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -54,6 +55,48 @@ class Backend(Protocol):
         ...
 
 
+_BACKEND_METHODS = ("tx_to_elements", "elements_to_rx",
+                    "per_element_channels")
+
+
+def _parameter_names(func) -> set:
+    """Parameter names of ``func``, ignoring ``self``."""
+    return {name for name in signature(func).parameters if name != "self"}
+
+
+def check_backend_signature(backend: Backend):
+    """Verify a backend against the :class:`Backend` protocol signatures.
+
+    ``runtime_checkable`` only checks that the method names exist; a
+    third-party backend that misspells a parameter passes that check and
+    fails later, deep inside an ``einsum``. This compares the parameter
+    name sets of the three protocol methods (the source of truth is the
+    :class:`Backend` definition in this module) against ``backend``'s
+    implementations, so a wrong name is reported at wiring time.
+
+    Args:
+        backend: Object expected to implement :class:`Backend`.
+
+    Raises:
+        TypeError: If a method is missing or its parameter names differ
+            from the protocol's.
+    """
+    for name in _BACKEND_METHODS:
+        expected = _parameter_names(getattr(Backend, name))
+        method = getattr(backend, name, None)
+        if method is None:
+            raise TypeError(
+                f"backend {type(backend).__name__} is missing method "
+                f"'{name}' required by the Backend protocol")
+        actual = _parameter_names(method)
+        if actual != expected:
+            raise TypeError(
+                f"{type(backend).__name__}.{name} parameter names "
+                f"{sorted(actual)} do not match the Backend protocol "
+                f"{sorted(expected)} (missing {sorted(expected - actual)}, "
+                f"unexpected {sorted(actual - expected)})")
+
+
 _MIN_LEG = 1e-9  # mirrored from geometry; legs shorter than this are singular
 
 
@@ -99,11 +142,20 @@ def _occluder_masks(from_pts, to_pts, elements, occluders,
                     sphere_mask_fn=mask_from_spheres):
     """Resolve ``occluders`` to ``(mask_from, mask_to)`` or ``(None, None)``.
 
-    ``occluders`` is either a sequence of :class:`Sphere` (masked through
-    ``sphere_mask_fn`` per leg, so a backend can swap the numpy criterion
-    for ray tracing) or an :class:`ExternalMaskProvider` (precomputed
-    per-leg masks). Either endpoint may be ``None`` when only one leg is
-    needed; that leg's mask is then ``None``.
+    ``occluders`` is either a sequence of :class:`Sphere` (or
+    :class:`Mesh` for backends that ray-trace, e.g. the sionna backend),
+    masked through ``sphere_mask_fn`` per leg so a backend can swap the
+    numpy criterion for ray tracing, or an
+    :class:`ExternalMaskProvider` (precomputed per-leg masks). Either
+    endpoint may be ``None`` when only one leg is needed; that leg's
+    mask is then ``None``.
+
+    Raises:
+        ValueError: If ``occluders`` is neither a sequence of
+            spheres/meshes nor a provider exposing ``tx_mask`` /
+            ``rx_mask`` (e.g. a bare :class:`Sphere` or a generator),
+            or if a supplied mask shape does not match the endpoint and
+            element counts.
     """
     if occluders is None:
         return None, None
@@ -115,6 +167,18 @@ def _occluder_masks(from_pts, to_pts, elements, occluders,
         mask_to = (sphere_mask_fn(to_pts, elements, spheres).T
                    if to_pts is not None else None)
         return mask_from, mask_to
+    # Not a sphere sequence: only a provider exposing tx_mask / rx_mask
+    # (e.g. ExternalMaskProvider) is acceptable. Anything else (a bare
+    # Sphere, a generator, a raw masks dict) would fail below with an
+    # opaque AttributeError, so reject it here with an actionable
+    # message instead.
+    if not (hasattr(occluders, "tx_mask") and hasattr(occluders, "rx_mask")):
+        raise ValueError(
+            f"occluders must be a sequence of Sphere or Mesh (the "
+            f"latter for ray-tracing backends only) or a provider "
+            f"exposing tx_mask/rx_mask (e.g. ExternalMaskProvider); "
+            f"got {type(occluders).__name__}. Wrap a single sphere as "
+            f"[Sphere(...)].")
     # ExternalMaskProvider (or anything exposing tx_mask / rx_mask).
     # Validate against the actual point counts: numpy broadcasting a
     # mis-shaped mask would silently zero legs that should stay open.

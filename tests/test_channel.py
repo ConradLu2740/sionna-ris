@@ -5,11 +5,9 @@
 import numpy as np
 import pytest
 
-from sionna_ris.channel import RISChannel
+from sionna_ris.channel import C, RISChannel
 from sionna_ris.geometry import free_space_channel
 from sionna_ris.phase import PhaseSchedule
-
-C = 3e8
 
 
 def _two_element_case():
@@ -67,7 +65,8 @@ def test_cir_positive_delays():
     expected = np.sort([(np.sqrt(2.0) + np.sqrt(5.0)) / C,
                         (np.sqrt(4.25) + np.sqrt(1.25)) / C])
     assert np.all(delays >= 0)                              # Review Focus #4：时延全正
-    assert np.allclose(np.sort(delays[0, 0]), expected)
+    # 时延量级本身只有 ~1e-8 s，默认 atol=1e-8 与信号同量级会放水，收紧到相对误差
+    assert np.allclose(np.sort(delays[0, 0]), expected, rtol=1e-12, atol=0)
     assert amps.shape == (1, 1, 2)
     assert np.allclose(amps[0, 0], ch.h_tx[0] * ch.h_rx[:, 0])
 
@@ -85,3 +84,46 @@ def test_shape_mismatch_raises():
     with pytest.raises(ValueError):  # N 对不上
         RISChannel(np.ones((2, 3), dtype=complex),
                    np.ones((4, 1), dtype=complex), 0.01)
+
+
+def test_apply_schedule_size_mismatch_raises():
+    # Issue #2：PhaseSchedule 的 N 与面板阵元数不匹配必须拒绝
+    tx, el, rx = _two_element_case()
+    lam = 0.01
+    ch = RISChannel(free_space_channel(tx, el, lam),
+                    free_space_channel(rx, el, lam).T, lam)
+    with pytest.raises(ValueError, match="schedule has 3 elements"):
+        ch.apply(PhaseSchedule(np.zeros((1, 3))))    # N 偏大
+    with pytest.raises(ValueError, match="schedule has 1 elements"):
+        ch.apply(PhaseSchedule(np.zeros((2, 1))))    # N 偏小
+
+
+def test_apply_matching_schedule_returns_tba():
+    tx, el, rx = _two_element_case()
+    lam = 0.01
+    ch = RISChannel(free_space_channel(tx, el, lam),
+                    free_space_channel(rx, el, lam).T, lam)
+    H = ch.apply(PhaseSchedule(np.zeros((3, 2))))    # T=3, N=2 匹配
+    assert H.shape == (3, 1, 2)                      # [T, B, A]
+    assert np.allclose(H, H[0])                      # 零相位 -> 与 t 无关
+
+
+def test_cir_taps_are_phase_agnostic():
+    # Issue #3：cir() 抽头不含相位调度；按 docstring 配方自行乘 Phi[t,n]
+    rng = np.random.default_rng(3)
+    tx = rng.normal(size=(2, 3)); rx = rng.normal(size=(3, 3))
+    el = rng.normal(size=(4, 3)); lam = 0.01
+    ch = RISChannel(free_space_channel(tx, el, lam),
+                    free_space_channel(rx, el, lam).T, lam,
+                    tx_points=tx, element_points=el, rx_points=rx)
+    sched = PhaseSchedule(rng.uniform(0, 2 * np.pi, size=(2, 4)))
+    delays, amps = ch.cir()
+    assert delays.shape == (2, 3, 4)                  # [A,B,N]
+    phi = sched.as_complex()                         # [T, N]
+    # 用户侧配方：amps[a,b,n] * Phi[t,n]，对 n 求和，结果等于 apply()
+    phased = np.einsum("abn,tn->tba", amps, phi)
+    assert np.allclose(phased, ch.apply(sched))
+    # 抽头与调度无关：零相位时 amps 自身求和即为 apply 的被动面板结果
+    passive = np.einsum("abn->ba", amps)
+    assert np.allclose(passive,
+                       ch.apply(PhaseSchedule(np.zeros((1, 4))))[0])

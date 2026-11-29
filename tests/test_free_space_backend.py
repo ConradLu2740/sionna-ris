@@ -109,3 +109,26 @@ def test_element_factor_changes_channel():
     r_iso = be.elements_to_rx(rx, iso, 0.01)
     r_dir = be.elements_to_rx(rx, directional, 0.01)
     assert not np.allclose(r_iso, r_dir)
+
+
+def test_bare_sphere_occluder_rejected():
+    # #9: 裸 Sphere（没包成列表）以前会掉进 provider 分支报难懂的
+    # AttributeError；现在提前抛 ValueError，消息带类型名和修复提示。
+    tx = np.array([[0.0, 0, 0]]); panel = PanelSpec(center=[0.0, 5, 0], normal=[0, 1, 0],
+                                                    layout=(1, 1, 1.0))
+    rx = np.array([[0.0, 10, 0]])
+    be = FreeSpaceBackend()
+    with pytest.raises(ValueError, match="got Sphere"):
+        be.per_element_channels(tx, rx, panel, 0.01,
+                                occluders=Sphere([0.0, 2.5, 0], 0.5))
+
+
+def test_generator_occluder_rejected():
+    # #9: 生成器不是 Sequence，也没有 tx_mask/rx_mask，同样提前抛错
+    tx = np.array([[0.0, 0, 0]]); panel = PanelSpec(center=[0.0, 5, 0], normal=[0, 1, 0],
+                                                    layout=(1, 1, 1.0))
+    rx = np.array([[0.0, 10, 0]])
+    be = FreeSpaceBackend()
+    gen = (Sphere([0.0, 2.5, 0], 0.5) for _ in range(1))
+    with pytest.raises(ValueError, match="got generator"):
+        be.per_element_channels(tx, rx, panel, 0.01, occluders=gen)

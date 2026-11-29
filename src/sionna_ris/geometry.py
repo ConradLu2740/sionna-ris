@@ -32,7 +32,8 @@ def free_space_channel(from_pts: np.ndarray,
         Complex channel, shape ``[A, B]``.
 
     Raises:
-        ValueError: If any leg is shorter than 1e-9 m.
+        ValueError: If ``amplitude``, ``exponent`` or ``wavelength`` is
+            not positive, or if any leg is shorter than 1e-9 m.
     """
     from_pts = np.asarray(from_pts, dtype=np.float64)
     to_pts = np.asarray(to_pts, dtype=np.float64)
@@ -43,6 +44,10 @@ def free_space_channel(from_pts: np.ndarray,
         raise ValueError(f"to_pts must have shape [B,3], got {to_pts.shape}")
     if wavelength <= 0:
         raise ValueError(f"wavelength must be positive, got {wavelength}")
+    if amplitude <= 0:
+        raise ValueError(f"amplitude must be positive, got {amplitude}")
+    if exponent <= 0:
+        raise ValueError(f"exponent must be positive, got {exponent}")
 
     diff = from_pts[:, None, :] - to_pts[None, :, :]
     d = np.linalg.norm(diff, axis=-1)

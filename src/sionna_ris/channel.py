@@ -26,6 +26,10 @@ class RISChannel:
     transform that reconstructs ``H`` from the taps uses the ``e^{+j2pi ft}``
     sign, matching the passband convention.
 
+    :meth:`cir` returns the phase-agnostic taps of the passive panel (all
+    element phases zero); composing them with a phase schedule is
+    documented on :meth:`cir`.
+
     Args:
         h_tx: TX endpoints to elements, shape ``[A, N]``.
         h_rx: Elements to RX endpoints, shape ``[N, B]``.
@@ -96,10 +100,18 @@ class RISChannel:
     def cir(self) -> Tuple[np.ndarray, np.ndarray]:
         """Channel impulse response taps of the two-hop paths.
 
+        The taps are phase-agnostic: they contain no phase-schedule
+        contribution and describe the passive panel with all element
+        phases zero.
+
         Returns:
             ``(delays, amps)`` each of shape ``[A, B, N]``: tap delay
             ``tau[a, b, n] = (d(tx_a, el_n) + d(el_n, rx_b)) / c >= 0`` and
-            tap amplitude ``h_tx[a, n] * h_rx[n, b]``.
+            tap amplitude ``h_tx[a, n] * h_rx[n, b]``. To impose a phase
+            schedule, the user scales tap ``n`` of configuration ``t`` by
+            ``Phi[t, n]`` from ``PhaseSchedule.as_complex()`` (shape
+            ``[T, N]``) and sums over ``n``; the result equals
+            :meth:`apply` for that configuration.
 
         Raises:
             ValueError: If the channel was built without point sets.
@@ -116,7 +128,7 @@ class RISChannel:
                               - self.rx_points[None, :, :],
                               axis=-1)                            # [N,B]
         delays = (d_tx[:, None, :]
-                  + d_rx[None, :, :]) / C                        # [A,B,N]
+                  + d_rx.T[None, :, :]) / C                      # [A,B,N]
         amps = (self.h_tx[:, None, :]
                 * self.h_rx.T[None, :, :])                       # [A,B,N]
         return delays, amps
